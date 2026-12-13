@@ -111,7 +111,9 @@ device trusts a `device/<id>` row only when that device wrote it itself (`d` is 
 `null` of a removal may come from any device). `sync.json` keeps under `"devices"` each id's
 public key (with name and platform) the first time such a row is seen, and a row with another
 key under that id is not taken; the list and the sealed keys use the pinned keys. A device
-whose own row was written by another device writes it again, whatever its time. Versions
+whose own row was written by another device writes it again, whatever its time. `d` alone
+protects nothing: it is a plain field, and any device of the group can write a row with another
+device's id as `d`. What protects is the pinned key. Versions
 before did not check this: a device being removed could put a public key of its own under
 another device's id, and a removal made on such a version still seals for the keys in the rows.
 What this does not catch: a key planted before a device first saw the real one (a device that
