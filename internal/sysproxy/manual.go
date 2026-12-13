@@ -315,6 +315,8 @@ func (s *System) envManual() *pac.Upstream {
 		vars := source()
 		get = func(name string) string { return vars[name] }
 	}
+	// Chrome reads these through base::Environment::GetVar, which falls back to the name in
+	// capitals when the lower case one is unset.
 	value := func(name string) string {
 		if v := strings.TrimSpace(get(name)); v != "" {
 			return v
