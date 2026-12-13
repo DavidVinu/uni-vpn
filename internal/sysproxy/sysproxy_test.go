@@ -1037,3 +1037,31 @@ func TestMacRestoreLeavesWhatIsAsTheBackupHasIt(t *testing.T) {
 		t.Fatal(err, e.cmds, changes(r))
 	}
 }
+
+// The Windows package puts the rule on at every start: a setting the user chose after the
+// first time stays, an empty one (withdrawn while another account held the port) does not.
+func TestWindowsInstallOnceKeepsALaterSetting(t *testing.T) {
+	reg := &registry{}
+	s := windowsSystem(reg)
+	backup := tempBackup(t, "backup.json")
+	if got, _ := s.InstallOnce(1081, backup); got != "ok" {
+		t.Fatal(got)
+	}
+	reg.url = "http://corp/wpad.dat"
+	if got, _ := s.InstallOnce(1081, backup); got != "kept" || reg.url != "http://corp/wpad.dat" {
+		t.Fatal(got, reg.url)
+	}
+	reg.url = ""
+	if got, _ := s.InstallOnce(1081, backup); got != "ok" || !IsOurs(reg.url, 1081) {
+		t.Fatal(got, reg.url)
+	}
+}
+
+func TestWindowsInstallOnceReplacesAForeignSettingTheFirstTime(t *testing.T) {
+	reg := &registry{url: "http://corp/wpad.dat"}
+	s := windowsSystem(reg)
+	backup := tempBackup(t, "backup.json")
+	if got, _ := s.InstallOnce(1081, backup); got != "replaced" || !IsOurs(reg.url, 1081) {
+		t.Fatal(got, reg.url)
+	}
+}

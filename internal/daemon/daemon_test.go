@@ -29,6 +29,7 @@ import (
 	"github.com/DavidVinu/uni-vpn/internal/i18n"
 	"github.com/DavidVinu/uni-vpn/internal/messages"
 	"github.com/DavidVinu/uni-vpn/internal/pac"
+	"github.com/DavidVinu/uni-vpn/internal/platform"
 	"github.com/DavidVinu/uni-vpn/internal/pyjson"
 	"github.com/DavidVinu/uni-vpn/internal/sysproxy"
 	"github.com/DavidVinu/uni-vpn/internal/tunnel"
@@ -2305,5 +2306,26 @@ func TestAnotherAccountsRequestBringsTheRulesLookForward(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if h.covered.Load() != 2 {
 		t.Fatal("looked again", h.covered.Load())
+	}
+}
+
+// The Windows package has no setup: its rule goes on once the status port is free, also when
+// the port was this account's own program's or nothing was withdrawn.
+func TestPackageRuleGoesOnOnceTheStatusPortIsFree(t *testing.T) {
+	platform.Packaged = true
+	t.Cleanup(func() { platform.Packaged = false })
+	h := newHarness(t)
+	blocker, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(h.cfg.HTTPPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := h.start(nil)
+	if d.HTTP() != nil || h.reinstated.Load() != 0 {
+		blocker.Close()
+		t.Fatal(d.HTTP() != nil, h.reinstated.Load())
+	}
+	blocker.Close()
+	if !waitFor(3*time.Second, func() bool { return d.HTTP() != nil && h.reinstated.Load() == 1 }) {
+		t.Fatal(d.HTTP() != nil, h.reinstated.Load())
 	}
 }

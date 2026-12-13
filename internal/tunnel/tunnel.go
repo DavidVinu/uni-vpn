@@ -273,7 +273,8 @@ func (t *Tunnel) Command(port int) []string {
 		cmd = append(cmd, "--cafile="+ca)
 	}
 	cmd = append(cmd, t.TokenArgs()...)
-	return append(cmd, t.Cfg.Host)
+	// "--": config.toml's host never becomes an option of openconnect.
+	return append(cmd, "--", t.Cfg.Host)
 }
 
 // CAFileName is the file in the token folder with the certificates of internal/certs.

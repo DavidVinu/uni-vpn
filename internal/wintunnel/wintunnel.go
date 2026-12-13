@@ -217,7 +217,8 @@ func (w *Tunnel) command(int) []string {
 		cmd = append(cmd, "--cafile="+ca)
 	}
 	cmd = append(cmd, w.TokenArgs()...)
-	return append(cmd, w.Cfg.Host)
+	// "--": config.toml's host never becomes an option of the elevated openconnect.
+	return append(cmd, "--", w.Cfg.Host)
 }
 
 // CAFileName is the file next to openconnect.exe with the certificates of internal/certs.

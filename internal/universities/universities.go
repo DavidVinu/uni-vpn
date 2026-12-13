@@ -231,7 +231,7 @@ func CheckField(name string, value any, strict bool) (any, error) {
 	}
 	switch {
 	case name == "host" && !strict:
-		if !looseHostRE.MatchString(s) {
+		if !looseHostRE.MatchString(s) || strings.HasPrefix(s, "-") {
 			return nil, &FieldError{Field: name, Message: "'host' must not be empty or contain spaces or quotes"}
 		}
 	case name == "host":

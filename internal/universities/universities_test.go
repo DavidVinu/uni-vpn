@@ -371,3 +371,15 @@ func TestRepr(t *testing.T) {
 		}
 	}
 }
+
+func TestHandWrittenHostIsNeverAnOption(t *testing.T) {
+	// openconnect would read it as an option (--config=FILE), as administrator on Windows.
+	for _, host := range []string{"--config=C:/Users/Public/x.conf", "-s", "-"} {
+		if _, err := CheckField("host", host, false); err == nil {
+			t.Errorf("%q accepted", host)
+		}
+	}
+	if _, err := CheckField("host", "vpn.example.org", false); err != nil {
+		t.Error(err)
+	}
+}

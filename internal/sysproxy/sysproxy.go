@@ -731,6 +731,17 @@ func (s *System) Install(httpPort int, backup string) (string, error) {
 	return "ok", nil
 }
 
+// InstallOnce is Install for the Windows package, which has no setup and runs it at every
+// start: once the rule went on (the backup exists), another setting the user chose since stays.
+func (s *System) InstallOnce(httpPort int, backup string) (string, error) {
+	if _, err := os.Stat(backupOr(backup)); err == nil {
+		if now := s.Current(); now != nil && s.isForeign(now, httpPort) {
+			return "kept", nil
+		}
+	}
+	return s.Install(httpPort, backup)
+}
+
 // backupOr is backup, or BackupPath() for "".
 func backupOr(backup string) string {
 	if backup == "" {
@@ -901,5 +912,8 @@ func Unversioned(httpPort int) bool                       { return Default().Unv
 func Cover(httpPort int)                                  { Default().Cover(httpPort, "") }
 func Withdraw(httpPort int) bool                          { return Default().Withdraw(httpPort) }
 func Install(httpPort int, backup string) (string, error) { return Default().Install(httpPort, backup) }
-func Uninstall(backup string) (string, error)             { return Default().Uninstall(backup) }
-func State(httpPort int) string                           { return Default().State(httpPort) }
+func InstallOnce(httpPort int, backup string) (string, error) {
+	return Default().InstallOnce(httpPort, backup)
+}
+func Uninstall(backup string) (string, error) { return Default().Uninstall(backup) }
+func State(httpPort int) string               { return Default().State(httpPort) }

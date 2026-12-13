@@ -370,6 +370,9 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 	}
 	if opts.ProxyInstall == nil {
 		opts.ProxyInstall = func(port int) { sysproxy.Install(port, "") }
+		if platform.Packaged {
+			opts.ProxyInstall = func(port int) { sysproxy.InstallOnce(port, "") }
+		}
 		if platform.IsAndroid || platform.IsIOS {
 			opts.ProxyInstall = func(int) {}
 		}
@@ -1546,6 +1549,12 @@ func (d *Daemon) bindHTTP() {
 	d.mu.Lock()
 	d.http, d.httpWaiting, d.heldByOther = server, nil, false
 	d.mu.Unlock()
+	if platform.Packaged {
+		// Run left it off while the port was busy, and no setup put it on.
+		os.Remove(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName))
+		d.opts.ProxyInstall(server.Port)
+		return
+	}
 	d.reinstateRule(server.Port)
 }
 
