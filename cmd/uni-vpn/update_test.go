@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -102,13 +103,58 @@ func TestTrialNoteForTheLog(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "app")
 	os.MkdirAll(filepath.Join(root, "bin"), 0o755)
 	u := &updater.Updater{Root: root, Commit: commitB}
-	if note, back := trial(u, time.Now()); note != "" || back {
+	crashes := filepath.Join(t.TempDir(), "crash.log")
+	if note, back := trial(u, time.Now(), crashes); note != "" || back {
 		t.Fatal(note, back)
 	}
 	os.WriteFile(filepath.Join(root, updater.TrialFile), []byte(`{"commit":"`+commitB+`","starts":3,"since":`+
 		fmt.Sprint(time.Now().Unix())+`}`), 0o644)
-	if note, back := trial(u, time.Now()); back || !strings.Contains(note, "no copy of the previous version") {
+	if note, back := trial(u, time.Now(), crashes); back || !strings.Contains(note, "no copy of the previous version") {
 		t.Fatal(note, back)
+	}
+}
+
+// A run that got ready and was stopped ends the trial at the next start; one that crashed
+// after it (its report in the crash file) counts.
+func TestTrialTellsACrashFromAStop(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	os.MkdirAll(filepath.Join(root, "bin"), 0o755)
+	u := &updater.Updater{Root: root, Commit: commitB}
+	crashes := filepath.Join(t.TempDir(), "logs", "crash.log")
+	now := time.Now()
+	writeTrial := func() {
+		os.WriteFile(filepath.Join(root, updater.TrialFile), []byte(`{"commit":"`+commitB+`","starts":2,"since":`+
+			fmt.Sprint(now.Unix()-60)+`,"ready":`+fmt.Sprint(now.Unix()-30)+`}`), 0o644)
+	}
+	writeTrial()
+	if note, back := trial(u, now, crashes); note != "" || back || updater.OnTrial(root) {
+		t.Fatal("a stop after ready counted", note, back)
+	}
+	writeTrial()
+	os.MkdirAll(filepath.Dir(crashes), 0o700)
+	os.WriteFile(crashes, []byte("panic: sync\n"), 0o600)
+	os.Chtimes(crashes, now.Add(-20*time.Second), now.Add(-20*time.Second))
+	if note, back := trial(u, now, crashes); note != "" || back || !updater.OnTrial(root) {
+		t.Fatal("a crash after ready did not count", note, back)
+	}
+	data, _ := os.ReadFile(filepath.Join(root, updater.TrialFile))
+	if !strings.Contains(string(data), `"starts":3`) || strings.Contains(string(data), `"ready"`) {
+		t.Fatal(string(data))
+	}
+}
+
+// The supervisor gives every version on trial its retries: one that went back used them up.
+func TestWindowsSupervisorRetriesPerVersion(t *testing.T) {
+	// Y fails 4 times and goes back (75); X installs Z (75); Z fails 4 times and goes back.
+	codes := []int{1, 1, 1, 1, updater.RestartExit, updater.RestartExit, 1, 1, 1, 1, updater.RestartExit, 0}
+	runs := 0
+	rc := supervise(func(string) string { return "" }, nil, func() bool { return true }, func([]string) int {
+		c := codes[runs]
+		runs++
+		return c
+	})
+	if rc != 0 || runs != len(codes) {
+		t.Fatal(rc, runs)
 	}
 }
 
@@ -160,5 +206,25 @@ func TestUpdateFailuresAndDryRun(t *testing.T) {
 	if rc != 0 || u.applied != 0 || actions != nil ||
 		out != "-> would download the current version in /app and restart the service\n" {
 		t.Fatal(rc, out, actions)
+	}
+}
+
+// A crash of a version on trial leaves its report, with a fresh time, in the crash file.
+func TestACrashOnTrialIsRecorded(t *testing.T) {
+	if path := os.Getenv("UNI_VPN_TEST_CRASH"); path != "" {
+		recordCrashes(path)
+		panic("sync")
+	}
+	crashes := filepath.Join(t.TempDir(), "logs", "crash.log")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestACrashOnTrialIsRecorded$")
+	cmd.Env = append(os.Environ(), "UNI_VPN_TEST_CRASH="+crashes)
+	start := time.Now().Add(-time.Second)
+	if err := cmd.Run(); err == nil {
+		t.Fatal("did not crash")
+	}
+	data, _ := os.ReadFile(crashes)
+	st, err := os.Stat(crashes)
+	if err != nil || !strings.Contains(string(data), "panic: sync") || st.ModTime().Before(start) {
+		t.Fatalf("%q %v", data, err)
 	}
 }

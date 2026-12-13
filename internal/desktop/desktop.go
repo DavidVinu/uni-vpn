@@ -835,12 +835,23 @@ func (d *Desktop) RestartApp(port int) bool {
 }
 
 // UseUpdatedApp points the macOS login item at the app the updates installed, for the next
-// login; the running app window switches over by itself.
+// login; the running app window switches over by itself. A login item on an updated app that
+// is gone (the update went back) moves to the app in Launchpad.
 func (d *Desktop) UseUpdatedApp() {
 	app := d.UpdatedMacApp()
 	login := d.LoginPath()
-	if app == "" || !isFile(login) {
+	if !d.macOS() || !isFile(login) {
 		return
+	}
+	if app == "" {
+		gone := filepath.Join(d.Root, filepath.FromSlash(UpdatedAppFile(d.GOOS)))
+		data, err := os.ReadFile(login)
+		if err != nil || string(data) != LoginPlist(gone) || isFile(gone) {
+			return
+		}
+		if app = d.macApp(); app == "" {
+			return
+		}
 	}
 	want := LoginPlist(filepath.Join(app, "Contents", "MacOS", AppName))
 	if data, err := os.ReadFile(login); err == nil && string(data) == want {

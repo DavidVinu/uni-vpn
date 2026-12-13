@@ -560,6 +560,11 @@ func (u *Updater) Apply() (string, error) {
 		return "", errorf("no update pending")
 	}
 	defer s.discard()
+	// Another start went back from it while it waited (on Windows every account's daemon
+	// updates the same folder).
+	if s.commit == u.Skipped() {
+		return "", skippedError(s.commit)
+	}
 	if err := u.install(s); err != nil {
 		return "", errorf("installing the update failed: %s", err)
 	}
