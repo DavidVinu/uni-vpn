@@ -16,7 +16,12 @@ mkdir -p "$out/bin" "$out/lib"
 # The .pkg installs on macOS from its distribution.xml minimum on.
 minimum=$(sed -n 's/.*<os-version min="\([0-9.]*\)".*/\1/p' "$(dirname "$0")/distribution.xml")
 
-brew install --quiet openconnect ocproxy dylibbundler pkgconf
+# Without bottles (Intel) Homebrew builds Python itself, whose links can clash with a runner's
+# python.org install: those links are only build tools here, so ours replace them.
+if ! brew install --quiet openconnect ocproxy dylibbundler pkgconf; then
+  brew link --overwrite $(brew deps --union openconnect ocproxy)
+  brew install --quiet openconnect ocproxy dylibbundler pkgconf
+fi
 prefix=$(brew --prefix)
 cellar=$(brew --cellar)
 # What Homebrew's own openconnect can do; the one built below for the minimum must do the same.
