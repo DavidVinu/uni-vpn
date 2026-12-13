@@ -2303,3 +2303,45 @@ cores); the phones plus a review of every round-1 fix (`--` checked against the 
   in the current network location; a shared NFS home; uninstall leaves other Windows accounts'
   rules; the pairing direction comes only from the code; the Store's otpauth protocol is not
   tested on Windows.
+
+## December burn-down, round 3
+
+Scope: the branch after round 2 (fbe4817), five reviewers: the update rollback; the manual
+proxy, sync pinning and sleep fixes; Windows end to end; Mac and Linux end to end; security
+across the repository. **No Critical.** One High, six Medium, five of them in round 2's fixes.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| SE-1 | Windows: a program of another account in session 0 (an S4U scheduled task, an SSH session) passed every owner check: it could use this account's local API (sync offer, so its password and TOTP secret), its SOCKS port, and hold the status port without counting as another account | High | fixed: a session-0 client is judged by its account; the API serves such service clients only the rule (WinHTTP's auto-proxy service fetches it); a service holding the status port counts as another account's (TestSessionZeroGoesByAccount, TestServiceGetsOnlyThePAC, TestServiceListenerIsAnotherAccounts) |
+| SB-1, SC-1 | Windows package with a manual proxy: after a withdraw for another account the rule never came back (regression of RE-3) | Medium | fixed: after our own withdraw only another program's rule is kept |
+| SD-1 | Mac: the manual proxy came from the first service with one, also an unused one (an office proxy on Ethernet carried all Wi-Fi traffic) | Medium | fixed: read from `scutil --proxy`, the settings in use (one call instead of several per service) |
+| SD-2 | Linux desktops whose browsers read the environment (Xfce, LXQt, KDE "system proxy configuration"): a proxy in http_proxy and friends was still bypassed | Medium | fixed: read from the environment, the user manager's environment and /etc/environment |
+| SA-1 | Rollback: a clean stop (Repair, logout, restart) counted as a failed start, so four quick restarts could roll back a good release and skip it | Medium | fixed: only starts that never got ready, or crashed after it (Go's crash report on file), count (TestStopsAfterReadyDoNotCount, TestCrashesAfterReadyCount) |
+| SA-2 | Mac: going back from the first update after a .pkg install left the login item on a deleted app | Medium | fixed: the login item goes back to the .pkg's app; emptied folders are removed (TestGoingBackFromTheFirstUpdatedMacApp) |
+
+### Fixed with this round (Low)
+
+- Manual proxy: one on our own ports is ignored (no loops); IPv6 proxy addresses work.
+- Rollback: the Windows supervisor's retries count per version; a pending update of a skipped
+  commit is not installed; a standard Windows account that cannot write the trial file takes no
+  part quietly; docs/go-switch.md describes the trial.
+- Windows package: extra-ca.pem ships next to the core for profile paths that are not ASCII;
+  the secrets are dropped only on DPAPI errors that mean the key can never be opened.
+- docs/sync.md: the pinned key protects, the writer field alone does not.
+
+### Left as they are (Low), round 3
+
+- A session-0 client whose account cannot be named still reaches the SOCKS port (antivirus web
+  shields); the API refuses it.
+- Manual proxy: a tool such as Clash clearing our rule's address itself looks like the user's
+  choice to the Windows package; Linux trusts install-time manual keys that are still set after
+  the tool is gone; on macOS another account's all-direct rule ignores the manual proxy.
+- Rollback: copying the previous files happens under the daemon's lock (moving it out risks a
+  wrong restore); leftovers Windows had in use stay until the next update; not run on a real
+  Windows or Mac.
+- Windows: both versions in one account run two cores with separate password stores; Repair's
+  fallback right after an update may not lift the supervisor's job; the Store tray starts a core
+  every minute while another account holds the port; the sleep fix still allows one sign-in
+  after a wake when browser connections were waiting with the tunnel down.
+- The release manifest is trusted over HTTPS only (by design); the Mac guard's log follows
+  symlinks (an admin account's program could only truncate a file).
