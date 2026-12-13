@@ -20,31 +20,50 @@ import (
 const KeyFile = "secrets.key"
 
 var (
-	packagedOnce  sync.Once
+	packagedMu    sync.Mutex
 	packagedStore *FileStore
 )
 
 func packaged() CredStore {
-	packagedOnce.Do(func() {
+	packagedMu.Lock()
+	defer packagedMu.Unlock()
+	if packagedStore == nil {
 		dir := platform.ConfigDir()
-		key, _ := packagedKey(filepath.Join(dir, KeyFile))
-		packagedStore = &FileStore{Path: filepath.Join(dir, SecretsFile), Key: key}
-	})
+		key, err := packagedKey(filepath.Join(dir, KeyFile))
+		store := &FileStore{Path: filepath.Join(dir, SecretsFile), Key: key}
+		if err != nil {
+			return store // without a key every use fails; the next one tries again
+		}
+		packagedStore = store
+	}
 	return packagedStore
 }
 
 // packagedKey reads the key, or makes one; a second process making one at the same time
-// reads the first's.
+// reads the first's. A key that is empty (a power cut before the write) or that this account
+// can no longer unseal (a password reset by an administrator) is replaced, and the secrets it
+// sealed are dropped, so setup asks for them again, as on the phones.
 func packagedKey(path string) ([]byte, error) {
-	for range 2 {
-		if sealed, err := os.ReadFile(path); err == nil {
-			return dpapi(sealed, false)
+	for range 3 {
+		sealed, err := os.ReadFile(path)
+		if err == nil {
+			key, err := dpapi(sealed, false)
+			if err == nil && len(key) == chacha20poly1305.KeySize {
+				return key, nil
+			}
+			if err := dropKey(path); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
 		}
 		key := make([]byte, chacha20poly1305.KeySize)
 		if _, err := rand.Read(key); err != nil {
 			return nil, err
 		}
-		sealed, err := dpapi(key, true)
+		sealed, err = dpapi(key, true)
 		if err != nil {
 			return nil, err
 		}
@@ -72,6 +91,16 @@ func packagedKey(path string) ([]byte, error) {
 		return key, nil
 	}
 	return nil, errors.New("no key")
+}
+
+// dropKey removes the secrets file, then the key: never a new key beside the old secrets.
+func dropKey(path string) error {
+	for _, name := range []string{filepath.Join(filepath.Dir(path), SecretsFile), path} {
+		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func dpapi(data []byte, seal bool) ([]byte, error) {
