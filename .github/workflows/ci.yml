@@ -1,6 +1,8 @@
 name: CI
 on:
+  # Branches run once, through their pull request.
   push:
+    branches: [main]
   pull_request:
 # A newer push to a pull request ends its older run. Pushes get a group of their own: a shared
 # group would hold a second push run back and cancel a third one that waits.
@@ -241,10 +243,21 @@ jobs:
         # (build-runtime.sh): GitHub has no runner with that macOS any more.
         runner: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    # Homebrew has no Intel bottles since September 2026: there it builds openconnect's
+    # dependencies from source (over 30 minutes), so the Intel build is kept for a month.
+    timeout-minutes: ${{ matrix.runner == 'macos-15-intel' && 150 || 30 }}
     steps:
       - uses: actions/checkout@v4
+      - id: month
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        if: matrix.runner == 'macos-15-intel'
+        uses: actions/cache@v4
+        with:
+          path: runtime
+          key: macos-runtime-${{ matrix.runner }}-${{ steps.month.outputs.month }}-${{ hashFiles('packaging/macos/build-runtime.sh', 'packaging/macos/distribution.xml', 'packaging/macos/system-symbols.py', 'packaging/macos/macos*-symbols.txt.gz') }}
       - name: Build openconnect and ocproxy for this processor
+        if: steps.cache.outputs.cache-hit != 'true'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
