@@ -14,11 +14,14 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
+	"github.com/DavidVinu/uni-vpn/internal/certs"
 	"github.com/DavidVinu/uni-vpn/internal/netstack"
 	"github.com/DavidVinu/uni-vpn/internal/octunnel"
 	"github.com/DavidVinu/uni-vpn/internal/platform"
@@ -54,6 +57,8 @@ type Tunnel struct {
 	Cfg      tunnel.Config
 	Log      *slog.Logger
 	TOTPCode tunnel.CodeFunc
+	// TokenDir holds the CA file (tunnel.CAFileName), as for the program; "" for none.
+	TokenDir string
 
 	engine     Engine
 	classifier *tunnel.Classifier
@@ -104,6 +109,7 @@ func (t *Tunnel) options(stdin []byte, totp string) octunnel.Options {
 	if _, once := tunnel.IsOnce(totp); totp != "" && t.Cfg.MFA == "totp_field" && !once {
 		o.TOTPSecret = totp
 	}
+	o.CAFile = t.caFile()
 	// libopenconnect reports the system it was built for (apple-ios on a phone); the profiles'
 	// user agents name a desktop, as on Android. On Windows it is "win", as openconnect.exe says.
 	if o.OS == "" {
@@ -113,6 +119,24 @@ func (t *Tunnel) options(stdin []byte, totp string) octunnel.Options {
 		}
 	}
 	return o
+}
+
+// caFile is internal/certs' certificates for the library, like the program's --cafile. On iOS
+// the phone's trust store gets them instead (octunnel's trust_ios.go). GnuTLS on Windows opens
+// the file in the system's code page, so a path with other characters gets none.
+func (t *Tunnel) caFile() string {
+	if platform.IsIOS || t.TokenDir == "" {
+		return ""
+	}
+	path := filepath.Join(t.TokenDir, tunnel.CAFileName)
+	if platform.IsWindows {
+		for i := 0; i < len(path); i++ {
+			if path[i] >= utf8.RuneSelf {
+				return ""
+			}
+		}
+	}
+	return certs.WriteFile(path, nil)
 }
 
 // Start logs in and brings the tunnel up in the background. totp is the normalized secret,

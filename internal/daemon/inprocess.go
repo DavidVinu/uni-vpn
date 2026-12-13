@@ -13,5 +13,6 @@ import (
 func (d *Daemon) inProcessTunnel(tc tunnel.Config) (Tunnel, error) {
 	t := libtunnel.New(tc, d.log, libtunnel.Default())
 	t.TOTPCode = totp.CodeAt
+	t.TokenDir = d.opts.TokenDir
 	return t, nil
 }

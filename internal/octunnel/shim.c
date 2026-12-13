@@ -308,9 +308,18 @@ static char *dup_or_null(const char *s)
 }
 
 #ifdef UNI_VPN_SET_LOGIN
-/* Added to libopenconnect by packaging/ios/build-native.sh. */
+/* Added to libopenconnect by packaging/ios/build-native.sh and packaging/windows/build-openconnect.sh. */
 void uni_vpn_set_login(struct openconnect_info *vpninfo, const char *authgroup, int no_external_auth);
 #endif
+
+int uni_vpn_sets_login(void)
+{
+#ifdef UNI_VPN_SET_LOGIN
+	return 1;
+#else
+	return 0;
+#endif
+}
 
 struct uni_vpn *uni_vpn_new(uintptr_t handle, const char *useragent, const char *user,
 			    const char *authgroup, const char *password, const char *queued,
