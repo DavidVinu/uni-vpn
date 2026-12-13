@@ -1,6 +1,7 @@
 package devsync
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -99,6 +101,16 @@ type state struct {
 	Keyed   bool                 `json:"keyed,omitempty"` // Hashes are keyedHash, not hash (older versions)
 	Hashes  map[string]savedHash `json:"hashes"`
 	Lost    bool                 `json:"lost,omitempty"` // the file was missing or unreadable, no round went through since
+	// Devices: each device's public key as first seen in a row it wrote itself, by id.
+	Devices map[string]pinned `json:"devices,omitempty"`
+}
+
+// pinned is what sync.json keeps of a device: its public key never changes, so a row with
+// another one under its id is not taken.
+type pinned struct {
+	Pub      []byte `json:"pub"`
+	Name     string `json:"name,omitempty"`
+	Platform string `json:"platform,omitempty"`
 }
 
 // Pairing is a code on screen, for the app.
@@ -757,8 +769,14 @@ func (e *Engine) step(ctx context.Context, k *keys, remote Doc, version int64, s
 		}
 	}
 	own := DevicePrefix + me
-	if r, ok := remote.Entries[own]; !ok || hash(r.V) != hash(snap[own]) {
-		stamp(own, snap[own], now)
+	// Only this device writes its row: one written by another device (or a removal of it here
+	// in a group it still holds) is replaced, whatever its time.
+	if r, ok := remote.Entries[own]; !ok || r.D != me || hash(r.V) != hash(snap[own]) {
+		at := now
+		if ok && r.T >= at && r.T < math.MaxInt64 {
+			at = r.T + 1
+		}
+		merged[own] = Entry{V: compact(snap[own]), T: at, D: me}
 	}
 	// Joining takes the group's settings. A device without its setup (config.toml missing or
 	// unreadable) has none to offer: its empty snapshot would remove every website.
@@ -914,7 +932,8 @@ func (e *Engine) step(ctx context.Context, k *keys, remote Doc, version int64, s
 	// A join whose account came back busy (changed here while it ran) takes the group's account
 	// in the next round too: what was typed here meanwhile does not go out with it.
 	saved := state{Version: version, Keyed: true, Hashes: map[string]savedHash{},
-		Adopt: st.Adopt && errors.Is(failed[KeyAccount], ErrBusy)}
+		Adopt: st.Adopt && errors.Is(failed[KeyAccount], ErrBusy), Devices: st.Devices}
+	in := members(merged, k, &saved)
 	e.mu.Lock()
 	noted := maps.Clone(e.pending.Changes)
 	e.mu.Unlock()
@@ -956,7 +975,7 @@ func (e *Engine) step(ctx context.Context, k *keys, remote Doc, version int64, s
 	if err := e.saveState(saved); err != nil {
 		return false, err
 	}
-	e.setDevices(merged, me)
+	e.setDevices(in, me)
 	if len(refused) > 0 {
 		ae := &ApplyError{}
 		for _, key := range sorted(slices.Collect(maps.Keys(refused))) {
@@ -990,17 +1009,43 @@ func sameEntries(a, b map[string]Entry) bool {
 	return true
 }
 
-func (e *Engine) setDevices(entries map[string]Entry, me string) {
-	var list []DeviceInfo
+// members are the devices of a group by the rows in entries, with the public keys pinned in
+// st (docs/sync.md, Removing a device). A row counts only when the device wrote it itself (a
+// removal, null, may come from any device) and has the key first seen for its id; a device
+// pinned before keeps that key when another device overwrote its row. A device seen for the
+// first time is pinned in st.
+func members(entries map[string]Entry, k *keys, st *state) map[string]pinned {
+	pins := maps.Clone(st.Devices)
+	if pins == nil {
+		pins = map[string]pinned{}
+	}
+	in := map[string]pinned{}
 	for key, ent := range entries {
 		if !strings.HasPrefix(key, DevicePrefix) || isNull(ent.V) {
 			continue
 		}
-		var dv Device
-		if json.Unmarshal(ent.V, &dv) != nil {
-			continue
-		}
 		id := strings.TrimPrefix(key, DevicePrefix)
+		pin, known := pins[id]
+		if id == k.Device {
+			pin, known = pinned{Pub: k.private().PublicKey().Bytes()}, true
+		}
+		var dv Device
+		if ent.D == id && json.Unmarshal(ent.V, &dv) == nil && len(dv.Pub) == 32 &&
+			(!known || bytes.Equal(pin.Pub, dv.Pub)) {
+			pin, known = pinned{Pub: dv.Pub, Name: dv.Name, Platform: dv.Platform}, true
+			pins[id] = pin
+		}
+		if known {
+			in[id] = pin
+		}
+	}
+	st.Devices = pins
+	return in
+}
+
+func (e *Engine) setDevices(in map[string]pinned, me string) {
+	var list []DeviceInfo
+	for id, dv := range in {
 		list = append(list, DeviceInfo{ID: id, Name: dv.Name, Platform: dv.Platform, This: id == me})
 	}
 	// This device first, then by name.
@@ -1069,13 +1114,11 @@ func (e *Engine) Remove(ctx context.Context, device string) error {
 		}
 		next := newGroup()
 		sealed := map[string][]byte{}
-		for key, ent := range remote.Entries {
-			id := strings.TrimPrefix(key, DevicePrefix)
-			if !strings.HasPrefix(key, DevicePrefix) || isNull(ent.V) || id == device {
-				continue
-			}
-			var dv Device
-			if json.Unmarshal(ent.V, &dv) != nil {
+		// For the keys pinned here, not the ones in the rows: any device of the group can write
+		// those, also the one removed now.
+		st := e.loadState()
+		for id, dv := range members(remote.Entries, k, &st) {
+			if id == device {
 				continue
 			}
 			if sealed[id], err = box(dv.Pub, next.root); err != nil {
@@ -1111,12 +1154,12 @@ func (e *Engine) Remove(ctx context.Context, device string) error {
 		if err := e.saveKeys(newKeys(next.root, k.Device, k.Priv)); err != nil {
 			return err
 		}
-		st := e.loadState()
 		st.Version = 0 // the new group starts over; the hashes stay valid
+		in := members(entries, k, &st)
 		if err := e.saveState(st); err != nil {
 			return err
 		}
-		e.setDevices(entries, k.Device)
+		e.setDevices(in, k.Device)
 		go e.Wake()
 		return nil
 	}
