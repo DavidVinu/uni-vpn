@@ -2037,6 +2037,71 @@ func TestResumeKeepsUseAfterTheWake(t *testing.T) {
 	waitState(t, d, Connected)
 }
 
+// TD-1: a Connect from before the sleep that never reached a verdict (a Duo push not approved
+// before the lid closed) does not sign in again at each wake.
+func TestResumeDropsAConnectFromBeforeTheSleep(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.MFA = "duo_push"
+	h.cfg.DemandWindow, h.cfg.IdleMinutes, h.cfg.ReadyTimeout = 60, 15, 60
+	t.Setenv("FAKE_MODE", "never_ready")
+	d := h.start(nil)
+	d.RequestConnect()
+	if !waitFor(3*time.Second, func() bool { return len(h.pwLines()) >= 1 }) {
+		t.Fatal("no sign-in", h.pwLines())
+	}
+	for i := 1; i <= 3; i++ {
+		h.wallOffset.Add(3600) // an hour asleep
+		if !waitFor(3*time.Second, func() bool { return strings.Count(h.logs.String(), "Resume detected (") == i }) {
+			t.Fatalf("resume %d not seen", i)
+		}
+		time.Sleep(1500 * time.Millisecond)
+		if n := len(h.pwLines()); n != 1 {
+			t.Fatalf("wake %d: %d sign-ins, state %s", i, n, d.StateName())
+		}
+	}
+	// A click after the wake still counts.
+	d.RequestConnect()
+	if !waitFor(3*time.Second, func() bool { return len(h.pwLines()) == 2 }) {
+		t.Fatal("a click after the wake did not sign in", h.pwLines())
+	}
+}
+
+// TD-1: Connect clicked while offline, then the lid closed: the wake in the next place does
+// not sign in for it.
+func TestResumeDropsAConnectWhileOffline(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.MFA = "duo_push"
+	h.cfg.DemandWindow, h.cfg.IdleMinutes, h.cfg.RetryInterval, h.cfg.ReadyTimeout = 60, 15, 30, 60
+	t.Setenv("FAKE_MODE", "never_ready")
+	h.probeResult.Store(false)
+	d := h.start(nil)
+	d.RequestConnect()
+	waitState(t, d, Offline)
+	h.probeResult.Store(true)
+	h.wallOffset.Add(3600)
+	if !waitFor(3*time.Second, func() bool { return strings.Contains(h.logs.String(), "Resume detected (") }) {
+		t.Fatal("resume not seen")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if n := len(h.pwLines()); n != 0 {
+		t.Fatalf("a wake signed in %d times for a Connect from before the sleep", n)
+	}
+}
+
+// TD-1: one Connect click whose attempts keep failing without a verdict (the gateway refuses
+// the tunnel after each good sign-in) ends after the last back-off step.
+func TestAConnectClickEndsAfterTheBackoff(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.MFA = "duo_push"
+	t.Setenv("FAKE_MODE", "cstp_503")
+	d := h.start(nil)
+	d.RequestConnect()
+	time.Sleep(3 * time.Second)
+	if n := len(h.pwLines()); n != len(h.cfg.Backoff)+1 {
+		t.Fatalf("one Connect click led to %d sign-ins, state %s", n, d.StateName())
+	}
+}
+
 // --- Constants shared with the Python core --------------------------------------------
 
 func repoRoot(t *testing.T) string {

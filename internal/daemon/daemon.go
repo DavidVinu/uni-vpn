@@ -216,6 +216,7 @@ type Daemon struct {
 	totpRetried   bool   // a rejected one-time code was tried again with the next one
 	signedIn      [2]int // secretsGen+1 and accountGen+1 of the last sign-in that went through
 	explicit      bool
+	explicitWall  float64 // wall clock of the last Connect click
 	demandUntil   float64
 	lastActivity  float64
 	activityWall  float64 // wall clock of the last use: before or after a sleep
@@ -1840,7 +1841,7 @@ func (d *Daemon) requestConnectLocked() {
 		// ticker's retry would report the port over its state. port_in_use stays.
 		return
 	}
-	d.explicit = true
+	d.explicit, d.explicitWall = true, d.wall()
 	d.failures, d.totpRetried = 0, false
 	if d.state.final() || d.state.retry() {
 		d.set(Idle, messages.NotConnected)
@@ -2372,6 +2373,10 @@ func (d *Daemon) realOTPWait(now float64) float64 {
 func (d *Daemon) backoff(ctx context.Context) bool {
 	delays := d.cfg.Backoff
 	delay := delays[min(d.failures, len(delays)-1)] * (0.8 + 0.4*rand.Float64())
+	if d.failures >= len(delays) {
+		// One click has had its tries: only use goes on signing in.
+		d.explicit = false
+	}
 	d.failures++
 	d.logf(slog.LevelInfo, "Retrying in %.1f s", delay)
 	d.sleep(ctx, delay)
@@ -2457,6 +2462,12 @@ func (d *Daemon) ticker() {
 			// would sign in again with nobody asking. Use since the wake still counts.
 			if d.activityWall <= wall-jump {
 				d.demandUntil = 0
+			}
+			// A Connect from before the sleep that never got through (a Duo push not approved,
+			// no network) is over too, and a code typed then is stale.
+			if d.explicitWall <= wall-jump {
+				d.explicit = false
+				d.onceCode = ""
 			}
 			if tun := d.tun; tun != nil {
 				// Stop cleanly instead of SIGUSR2: the state machine then goes through
