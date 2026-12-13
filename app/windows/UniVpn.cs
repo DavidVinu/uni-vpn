@@ -58,6 +58,35 @@ static class Program
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint process);
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern IntPtr OpenProcess(uint access, bool inherit, uint process);
+
+    [System.Runtime.InteropServices.DllImport("advapi32.dll")]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+
+    // Whether this account runs the process: a program of another account in this session
+    // ("Run as different user") can open the pipe's name first.
+    static bool OursProcess(uint process, SecurityIdentifier me)
+    {
+        IntPtr handle = OpenProcess(0x1000, false, process);  // PROCESS_QUERY_LIMITED_INFORMATION
+        if (handle == IntPtr.Zero) return false;
+        try
+        {
+            IntPtr token;
+            if (!OpenProcessToken(handle, 0x0008, out token)) return false;  // TOKEN_QUERY
+            try
+            {
+                using (WindowsIdentity owner = new WindowsIdentity(token)) return owner.User == me;
+            }
+            finally { CloseHandle(token); }
+        }
+        catch (Exception) { return false; }
+        finally { CloseHandle(handle); }
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern bool AllowSetForegroundWindow(uint process);
 
@@ -77,7 +106,9 @@ static class Program
         // one is this account's in this sign-in session.
         int session = Process.GetCurrentProcess().SessionId;
         string pipe;
-        using (WindowsIdentity me = WindowsIdentity.GetCurrent()) pipe = "uni-vpn-app-" + me.User.Value + "-" + session;
+        SecurityIdentifier user;
+        using (WindowsIdentity me = WindowsIdentity.GetCurrent()) user = me.User;
+        pipe = "uni-vpn-app-" + user.Value + "-" + session;
         using (Mutex mutex = new Mutex(true, "Local\\uni-vpn-app", out first))
         {
             if (!first)
@@ -94,14 +125,15 @@ static class Program
                         {
                             client.Connect(name == pipe ? 3000 : 1000);
                             // Another account can open a pipe of this name first: it must not get the
-                            // page (an otpauth link carries the key). Its programs run in its own session.
-                            uint server;
-                            if (GetNamedPipeServerSessionId(client.SafePipeHandle, out server) && server == (uint)session)
+                            // page (an otpauth link carries the key). Its programs run in its own session
+                            // or under its own account.
+                            uint server, owner;
+                            if (GetNamedPipeServerSessionId(client.SafePipeHandle, out server) && server == (uint)session &&
+                                GetNamedPipeServerProcessId(client.SafePipeHandle, out owner) && OursProcess(owner, user))
                             {
                                 // This copy was started by a click: it may hand the running one the
                                 // right to bring its window to the front (else it opens behind the browser).
-                                uint owner;
-                                if (GetNamedPipeServerProcessId(client.SafePipeHandle, out owner)) AllowSetForegroundWindow(owner);
+                                AllowSetForegroundWindow(owner);
                                 byte[] data = Encoding.UTF8.GetBytes(page);
                                 client.Write(data, 0, data.Length);
                             }
