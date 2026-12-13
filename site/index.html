@@ -238,13 +238,13 @@ async function detect() {
   // touchpad has a fine main pointer.
   if (/Linux/i.test(plat + ua) && navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches) return {kind: /armv[5-8]l\b|i[3-6]86/i.test(navigator.platform || "") ? "android32" : "android"};
   if (/Linux/i.test(plat + ua)) {
-    let arm = /aarch64|arm/i.test(plat + ua), arm32 = /armv[5-7]/i.test(plat + ua);
+    let arm = /aarch64|arm/i.test(plat + ua), bits32 = /armv[5-7]|i[3-6]86(?!.*x86_64)/i.test(plat + ua);
     try {
       const h = await navigator.userAgentData.getHighEntropyValues(["architecture", "bitness"]);
-      if (h.architecture) { arm = h.architecture === "arm"; arm32 = arm && h.bitness === "32"; }
+      if (h.architecture) { arm = h.architecture === "arm"; bits32 = h.bitness === "32"; }
     } catch (e) {}
-    // The ARM packages are for 64-bit ARM only: a 32-bit system gets the full list.
-    if (arm32) return {kind: "unknown"};
+    // The packages are for 64-bit systems only: a 32-bit one gets the full list.
+    if (bits32) return {kind: "unknown"};
     return {kind: "linux", fedora: /Fedora/i.test(ua), arm};
   }
   return {kind: "unknown"};
