@@ -42,7 +42,8 @@ func packaged() CredStore {
 // packagedKey reads the key, or makes one; a second process making one at the same time
 // reads the first's. A key that is empty (a power cut before the write) or that this account
 // can no longer unseal (a password reset by an administrator) is replaced, and the secrets it
-// sealed are dropped, so setup asks for them again, as on the phones.
+// sealed are dropped, so setup asks for them again, as on the phones. Any other DPAPI error
+// may pass (unopenable): the key stays, and the next use tries again.
 func packagedKey(path string) ([]byte, error) {
 	for range 3 {
 		sealed, err := os.ReadFile(path)
@@ -50,6 +51,9 @@ func packagedKey(path string) ([]byte, error) {
 			key, err := dpapi(sealed, false)
 			if err == nil && len(key) == chacha20poly1305.KeySize {
 				return key, nil
+			}
+			if err != nil && !unopenable(err) {
+				return nil, err
 			}
 			if err := dropKey(path); err != nil {
 				return nil, err
@@ -105,7 +109,7 @@ func dropKey(path string) error {
 
 func dpapi(data []byte, seal bool) ([]byte, error) {
 	if len(data) == 0 {
-		return nil, errors.New("empty")
+		return nil, errEmpty
 	}
 	in := windows.DataBlob{Size: uint32(len(data)), Data: &data[0]}
 	var out windows.DataBlob
