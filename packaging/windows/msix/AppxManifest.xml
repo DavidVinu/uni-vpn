@@ -30,6 +30,12 @@
     <Application Id="App" Executable="desktop\Uni VPN.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="Uni VPN" Description="Uni VPN" BackgroundColor="transparent"
                           Square150x150Logo="assets\Square150x150Logo.png" Square44x44Logo="assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- otpauth:// links (the MFA portal's "follow this link"): the link is the argument. -->
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="otpauth" Parameters="&quot;%1&quot;" />
+        </uap:Extension>
+      </Extensions>
     </Application>
     <!-- At login: the icon in the notification area without a window, which starts the core. -->
     <Application Id="Tray" Executable="desktop\Uni VPN.exe" EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--hidden">
