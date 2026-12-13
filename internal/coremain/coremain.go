@@ -120,7 +120,7 @@ func Run(ctx context.Context, o Options) error {
 	if platform.IsWindows {
 		winsys.KillChildrenWithUs()
 		winsys.AllowCtrlCForChildren()
-		if !winsys.IsAdmin() {
+		if !winsys.IsAdmin() && !platform.InProcessOpenConnect {
 			log.Warn("Not running elevated: openconnect cannot create the Wintun adapter")
 		}
 	}
