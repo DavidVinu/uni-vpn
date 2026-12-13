@@ -1183,7 +1183,7 @@ func TestOfflineAPageLoadLooksForTheNetworkAgain(t *testing.T) {
 // there the listed websites open directly instead of failing while the gateway is away.
 func TestListedWebsitesGoDirectlyWhileTheGatewayCannotBeReached(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.RetryInterval = 30
+	h.cfg.RetryInterval, h.cfg.Tick, h.cfg.DemandWindow = 30, 1, 60
 	h.probeResult.Store(false)
 	if err := pac.WriteDomains(h.domainsPath, []string{"uni-halle.de"}); err != nil {
 		t.Fatal(err)
@@ -1198,7 +1198,7 @@ func TestListedWebsitesGoDirectlyWhileTheGatewayCannotBeReached(t *testing.T) {
 		t.Fatal(hosts)
 	}
 	h.probeResult.Store(true)
-	h.wallOffset.Store(120)
+	sleepThenUse(t, h)
 	waitState(t, d, Connected, 3*time.Second)
 	if hosts := d.forwarder.Direct(); slices.Contains(hosts, "uni-halle.de") {
 		t.Fatal(hosts)
@@ -1209,7 +1209,7 @@ func TestListedWebsitesGoDirectlyWhileTheGatewayCannotBeReached(t *testing.T) {
 // otherwise keep its connection and the website's off-campus version.
 func TestWebsitesOpenedDirectlyCloseOnceConnected(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.RetryInterval = 30
+	h.cfg.RetryInterval, h.cfg.Tick, h.cfg.DemandWindow = 30, 1, 60
 	h.probeResult.Store(false)
 	var closed atomic.Int64
 	d := h.start(nil, func(d *Daemon) { d.closeDirect = func() { closed.Add(1) } })
@@ -1219,7 +1219,7 @@ func TestWebsitesOpenedDirectlyCloseOnceConnected(t *testing.T) {
 		t.Fatal(closed.Load())
 	}
 	h.probeResult.Store(true)
-	h.wallOffset.Store(120)
+	sleepThenUse(t, h)
 	waitState(t, d, Connected, 3*time.Second)
 	if !waitFor(2*time.Second, func() bool { return closed.Load() == 1 }) {
 		t.Fatal(closed.Load())
@@ -1315,15 +1315,23 @@ func TestNewNetworkServicesGetTheRule(t *testing.T) {
 	}
 }
 
+// sleepThenUse: the laptop slept for two minutes, and a page load right after the wake asks
+// for the tunnel, before the core notices the sleep (h.cfg.Tick 1, a long demand window). A Connect from before the
+// sleep no longer counts after it.
+func sleepThenUse(t *testing.T, h *harness) {
+	h.wallOffset.Store(120)
+	readEOF(t, h.client(), 3*time.Second)
+}
+
 func TestOfflineResumeLooksForTheNetworkAgain(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.RetryInterval = 30
+	h.cfg.RetryInterval, h.cfg.Tick, h.cfg.DemandWindow = 30, 1, 60
 	h.probeResult.Store(false)
 	d := h.start(nil)
 	d.RequestConnect()
 	waitState(t, d, Offline)
 	h.probeResult.Store(true)
-	h.wallOffset.Store(120) // the laptop slept for two minutes
+	sleepThenUse(t, h)
 	waitState(t, d, Connected, 3*time.Second)
 }
 
@@ -1331,7 +1339,7 @@ func TestResumeDuringABackOffTriesAgainNow(t *testing.T) {
 	// The gateway failed before the laptop slept: after the resume (another network, maybe) the
 	// next attempt is made now, not at the end of the back-off, which the sleep did not shorten.
 	h := newHarness(t)
-	h.cfg.Backoff = []float64{120}
+	h.cfg.Backoff, h.cfg.Tick, h.cfg.DemandWindow = []float64{120}, 1, 60
 	t.Setenv("FAKE_MODE", "gateway_503")
 	d := h.start(nil)
 	d.RequestConnect()
@@ -1339,7 +1347,7 @@ func TestResumeDuringABackOffTriesAgainNow(t *testing.T) {
 		s, m := d.snapshot()
 		t.Fatal(s, m, h.pwLines())
 	}
-	h.wallOffset.Store(120) // the laptop slept for two minutes
+	sleepThenUse(t, h)
 	if !waitFor(4*time.Second, func() bool { return len(h.pwLines()) >= 2 }) {
 		s, m := d.snapshot()
 		t.Fatal(s, m, h.pwLines())
