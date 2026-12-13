@@ -367,3 +367,31 @@ func TestTOTPAppendWithoutSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// SC-2: GnuTLS on Windows opens the CA file in the system's code page. A profile folder with
+// other characters (an account named Jürgen) takes the copy the Store package ships next to
+// the core.
+func TestCAFileOfAProfileNotInASCII(t *testing.T) {
+	core := t.TempDir()
+	if err := os.WriteFile(filepath.Join(core, ShippedCAFile), certs.PEM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	executable := func() (string, error) { return filepath.Join(core, "uni-vpn-core.exe"), nil }
+	profile := filepath.Join(t.TempDir(), "Jürgen")
+	if got, want := caFileIn(profile, true, executable), filepath.Join(core, ShippedCAFile); got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	// Elsewhere, and with an ASCII path, the token folder's own.
+	if got, want := caFileIn(profile, false, executable), filepath.Join(profile, tunnel.CAFileName); got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	plain := t.TempDir()
+	if got, want := caFileIn(plain, true, executable), filepath.Join(plain, tunnel.CAFileName); got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	// A core whose folder is not ASCII either gets none.
+	elsewhere := func() (string, error) { return filepath.Join(profile, "uni-vpn-core.exe"), nil }
+	if got := caFileIn(profile, true, elsewhere); got != "" {
+		t.Fatal(got)
+	}
+}
