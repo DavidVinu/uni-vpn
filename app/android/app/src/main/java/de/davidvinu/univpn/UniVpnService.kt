@@ -89,6 +89,9 @@ class UniVpnService : VpnService() {
                     delay(1_000)
                     if (++seconds % 30 == 0) applyRule(force = false)
                 }
+                // Cancelled (shutDown cleared the tun): a VPN turned on again meanwhile has its
+                // own poll, whose tun stays.
+                if (!isActive) return@launch
                 withdraw()
             }
         }
