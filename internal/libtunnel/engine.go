@@ -21,6 +21,7 @@ import (
 
 	"github.com/DavidVinu/uni-vpn/internal/netstack"
 	"github.com/DavidVinu/uni-vpn/internal/octunnel"
+	"github.com/DavidVinu/uni-vpn/internal/platform"
 	"github.com/DavidVinu/uni-vpn/internal/socks"
 	"github.com/DavidVinu/uni-vpn/internal/tunnel"
 )
@@ -104,9 +105,12 @@ func (t *Tunnel) options(stdin []byte, totp string) octunnel.Options {
 		o.TOTPSecret = totp
 	}
 	// libopenconnect reports the system it was built for (apple-ios on a phone); the profiles'
-	// user agents name a desktop, as on Android.
+	// user agents name a desktop, as on Android. On Windows it is "win", as openconnect.exe says.
 	if o.OS == "" {
 		o.OS = "linux-64"
+		if platform.IsWindows {
+			o.OS = "win"
+		}
 	}
 	return o
 }
