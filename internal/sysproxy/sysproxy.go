@@ -89,6 +89,7 @@ type System struct {
 	FindBinary func(name string) string // "" when missing
 	WinGet     func() (string, error)   // AutoConfigURL
 	WinSet     func(url string) error
+	WinManual  func() (server, override string, err error) // ProxyServer while on, ProxyOverride
 	Now        func() time.Time
 	// Elevate runs setting commands with an administrator's name and password, which macOS
 	// asks for: a standard account may not change the network settings. Nil where nobody
@@ -108,6 +109,7 @@ func Default() *System {
 		FindBinary: func(name string) string { return platform.FindBinary(name, "") },
 		WinGet:     winsys.ProxyGet,
 		WinSet:     winsys.ProxySet,
+		WinManual:  winsys.ProxyManualGet,
 		Now:        time.Now,
 	}
 	if s.macOS() {
@@ -299,7 +301,13 @@ func (s *System) Current() *Snapshot {
 		if err != nil {
 			return nil
 		}
-		return &Snapshot{Windows: &Windows{URL: url}}
+		w := &Windows{URL: url}
+		if s.WinManual != nil {
+			if server, override, err := s.WinManual(); err == nil && winUpstream(server, override) != nil {
+				w.Manual = server
+			}
+		}
+		return &Snapshot{Windows: w}
 	}
 	if s.macOS() {
 		names, err := s.services()
@@ -663,16 +671,26 @@ func (s *System) isForeign(before *Snapshot, httpPort int) bool {
 		}
 		return false
 	}
-	foreign := before.GNOME != nil && before.GNOME.Mode != "none" && !IsOurs(before.GNOME.URL, httpPort)
-	if k := before.KDE; k != nil && k.Type != "" && k.Type != "0" && !IsOurs(k.URL, httpPort) {
+	// A manual mode is not: our rule passes everything else to its servers.
+	foreign := before.GNOME != nil && before.GNOME.Mode != "none" && before.GNOME.Mode != "manual" &&
+		!IsOurs(before.GNOME.URL, httpPort)
+	if k := before.KDE; k != nil && k.Type != "" && k.Type != "0" && k.Type != "1" && !IsOurs(k.URL, httpPort) {
 		foreign = true
 	}
 	return foreign
 }
 
+// manualOn: a proxy server set by hand is on, which our rule passes everything else to (not
+// read on macOS here).
+func (snap *Snapshot) manualOn() bool {
+	return (snap.Windows != nil && snap.Windows.Manual != "") || (snap.GNOME != nil && snap.GNOME.Mode == "manual") ||
+		(snap.KDE != nil && snap.KDE.Type == "1")
+}
+
 // Install backs up the current setting (unless a backup exists) and points the system at our
 // PAC, on Linux also in the session files. Returns "ok", "replaced" (a foreign setting was
-// replaced), "unavailable" or "failed"; the error is for a backup that could not be written.
+// replaced), "manual" (a proxy server set by hand carries everything else), "unavailable" or
+// "failed"; the error is for a backup that could not be written.
 // backup "" means BackupPath().
 func (s *System) Install(httpPort int, backup string) (string, error) {
 	if backup == "" {
@@ -728,14 +746,18 @@ func (s *System) Install(httpPort int, backup string) (string, error) {
 	if s.isForeign(before, httpPort) {
 		return "replaced", nil
 	}
+	if before.manualOn() {
+		return "manual", nil
+	}
 	return "ok", nil
 }
 
 // InstallOnce is Install for the Windows package, which has no setup and runs it at every
-// start: once the rule went on (the backup exists), another setting the user chose since stays.
+// start: once the rule went on (the backup exists), another setting the user chose since stays,
+// a proxy server set by hand without our rule too.
 func (s *System) InstallOnce(httpPort int, backup string) (string, error) {
 	if _, err := os.Stat(backupOr(backup)); err == nil {
-		if now := s.Current(); now != nil && s.isForeign(now, httpPort) {
+		if s.State(httpPort) == "foreign" {
 			return "kept", nil
 		}
 	}
@@ -760,8 +782,11 @@ const WithdrawnName = "rule-withdrawn"
 // and the browsers would take their rule from it. Install puts the rule back. Reports whether
 // it switched anything off. On Linux and Windows the setting is this account's. On macOS it is
 // the computer's: the address stays there, switched off, and the uni-vpn that holds the port
-// switches it on again (Cover). Errors are ignored.
-func (s *System) Withdraw(httpPort int) bool {
+// switches it on again (Cover). A manual mode our rule replaced on Linux comes back meanwhile.
+// Errors are ignored.
+func (s *System) Withdraw(httpPort int) bool { return s.withdraw(httpPort, "") }
+
+func (s *System) withdraw(httpPort int, backup string) bool {
 	if s.guarded() {
 		// It has switched our rule off already, or does at its next look (2 s).
 		if _, err := s.Guard("state"); err == nil {
@@ -784,11 +809,22 @@ func (s *System) Withdraw(httpPort int) bool {
 		}
 		return off
 	}
+	saved := loadBackup(backupOr(backup))
 	if g := now.GNOME; g != nil && g.Mode == "auto" && IsOurs(g.URL, httpPort) {
-		off = s.set("gsettings", "set", Schema, "mode", "none") == nil
+		mode := "none"
+		if saved != nil && saved.GNOME != nil && saved.GNOME.Mode == "manual" {
+			mode = "manual"
+		}
+		off = s.set("gsettings", "set", Schema, "mode", mode) == nil
 	}
-	if k := now.KDE; k != nil && k.Type == KDEPAC && IsOurs(k.URL, httpPort) && s.kdeSet("0", k.URL, true) == nil {
-		off = true
+	if k := now.KDE; k != nil && k.Type == KDEPAC && IsOurs(k.URL, httpPort) {
+		typ := "0"
+		if saved != nil && saved.KDE != nil && saved.KDE.Type == "1" {
+			typ = "1"
+		}
+		if s.kdeSet(typ, k.URL, true) == nil {
+			off = true
+		}
 	}
 	// Chrome on Xfce and LXQt keeps the address until the next login: from then on not.
 	if s.clearSession() {
@@ -863,7 +899,7 @@ func (s *System) State(httpPort int) string {
 		if IsOurs(url, httpPort) {
 			return "ok"
 		}
-		if url != "" {
+		if url != "" || now.Windows.Manual != "" {
 			return "foreign"
 		}
 		return "unset"

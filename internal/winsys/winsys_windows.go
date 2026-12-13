@@ -60,6 +60,27 @@ func ProxyGet() (string, error) {
 	return url, err
 }
 
+// ProxyManualGet returns the proxy server the user set by hand (ProxyServer, "" while
+// ProxyEnable is off) and its bypass list (ProxyOverride).
+func ProxyManualGet() (server, override string, err error) {
+	key, err := registry.OpenKey(registry.CURRENT_USER, InternetSettings, registry.QUERY_VALUE)
+	if err != nil {
+		return "", "", err
+	}
+	defer key.Close()
+	server, override = proxyManual(key)
+	return server, override, nil
+}
+
+func proxyManual(key registry.Key) (server, override string) {
+	if on, _, err := key.GetIntegerValue("ProxyEnable"); err != nil || on != 1 {
+		return "", ""
+	}
+	server, _, _ = key.GetStringValue("ProxyServer")
+	override, _, _ = key.GetStringValue("ProxyOverride")
+	return server, override
+}
+
 // ProxySet writes AutoConfigURL ("" removes it) and tells WinINet users to re-read it.
 func ProxySet(url string) error {
 	write := proxyWrite
