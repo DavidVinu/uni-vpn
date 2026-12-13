@@ -938,6 +938,7 @@ func (s *Setup) askSecrets(cfg *config.Config) error {
 			if err := s.StorePassword(cfg.User, password); err != nil {
 				return err
 			}
+			os.Remove(filepath.Join(platform.StateDir(), credentials.RefusedName)) // a new one to try
 			s.say("Password stored in the keyring")
 		} else {
 			s.printf("   No password entered. Add it later in the app, under Settings.")

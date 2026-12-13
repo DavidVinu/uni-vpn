@@ -470,6 +470,12 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 		d.mu.Lock()
 		d.set(Error, messages.SettingsBroken)
 		d.mu.Unlock()
+	} else if m, ok := d.refusedBefore(); ok {
+		// Each new core (login, update, Repair) would send it again: one more failed sign-in.
+		d.logf(slog.LevelInfo, "The password was refused before, waiting for a new one")
+		d.mu.Lock()
+		d.set(AuthFailed, m)
+		d.mu.Unlock()
 	}
 	return d
 }
@@ -1074,8 +1080,33 @@ func (d *Daemon) NoteCodeShown() {
 // signedInName: the account (user and gateway) whose password signed in last, for the next core.
 const signedInName = "signed-in"
 
-// forgetSignIn: the password or the account changed, the next core knows no sign-in with it.
-func (d *Daemon) forgetSignIn() { _ = os.Remove(filepath.Join(d.opts.TokenDir, signedInName)) }
+// forgetSignIn: the password or the account changed, the next core knows no sign-in with it,
+// nor a refusal.
+func (d *Daemon) forgetSignIn() {
+	_ = os.Remove(filepath.Join(d.opts.TokenDir, signedInName))
+	d.forgetRefusal()
+}
+
+// passwordRefused: verdicts on the password itself, which the next core keeps.
+func passwordRefused(m messages.Message) bool {
+	return m == messages.PasswordRejected || m == messages.AuthRejected || m == messages.AppendRejected
+}
+
+func (d *Daemon) forgetRefusal() {
+	_ = os.Remove(filepath.Join(d.opts.TokenDir, credentials.RefusedName))
+}
+
+// refusedBefore: the verdict a core before this one had on this account's password.
+func (d *Daemon) refusedBefore() (messages.Message, bool) {
+	b, err := os.ReadFile(filepath.Join(d.opts.TokenDir, credentials.RefusedName))
+	if err != nil {
+		return messages.Message{}, false
+	}
+	user, rest, _ := strings.Cut(string(b), "\n")
+	host, text, _ := strings.Cut(rest, "\n")
+	m := messages.ByText(text)
+	return m, user == d.cfg.User && host == d.cfg.Host && passwordRefused(m)
+}
 
 // otpStepName keeps the last used code window for the next core in the state folder.
 const otpStepName = "otp-step"
@@ -1842,6 +1873,7 @@ func (d *Daemon) requestConnectLocked() {
 		return
 	}
 	d.explicit, d.explicitWall = true, d.wall()
+	d.forgetRefusal() // tried again on purpose
 	d.failures, d.totpRetried = 0, false
 	if d.state.final() || d.state.retry() {
 		d.set(Idle, messages.NotConnected)
@@ -2253,6 +2285,10 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 					d.signedIn = [2]int{}
 					d.forgetSignIn()
 				}
+				if passwordRefused(message) {
+					_ = os.WriteFile(filepath.Join(d.opts.TokenDir, credentials.RefusedName),
+						[]byte(d.cfg.User+"\n"+d.cfg.Host+"\n"+message.Text), 0o600)
+				}
 				d.final(state, message)
 				return
 			}
@@ -2274,6 +2310,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 
 		d.failures, d.totpRetried, d.signedIn = 0, false, [2]int{generation + 1, account + 1}
 		_ = os.WriteFile(filepath.Join(d.opts.TokenDir, signedInName), []byte(d.cfg.User+"\n"+d.cfg.Host), 0o600)
+		d.forgetRefusal()
 		d.logf(slog.LevelInfo, "Tunnel ready after %.1f s", elapsed(tun.StartedAt(), tun.ReadyAt()))
 		d.set(Connected, messages.Connected)
 		// What went directly while the VPN was away goes through it now.

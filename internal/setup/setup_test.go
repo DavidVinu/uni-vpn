@@ -226,6 +226,10 @@ const heidelbergToken = "base32:GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 func TestSetupCreatesEverything(t *testing.T) {
 	posixOnly(t)
 	h := newHarness(t)
+	// The core refused the old password: the new one is tried.
+	refused := filepath.Join(platform.StateDir(), credentials.RefusedName)
+	os.MkdirAll(filepath.Dir(refused), 0o700)
+	os.WriteFile(refused, []byte("ab123\nvpn.example\nx"), 0o600)
 	if code := h.setup(Args{}); code != 0 {
 		t.Fatal(code, h.out.String())
 	}
@@ -244,6 +248,9 @@ func TestSetupCreatesEverything(t *testing.T) {
 	if !reflect.DeepEqual(h.stored, [][2]string{{"ab123", "pw"}}) ||
 		!reflect.DeepEqual(h.storedTOTP, [][2]string{{"ab123", heidelbergToken}}) {
 		t.Fatal(h.stored, h.storedTOTP)
+	}
+	if _, err := os.Stat(refused); err == nil {
+		t.Fatal("the refusal of the old password stays")
 	}
 	h.wantOut(t, "Check code", "Proxy rule registered with the system", "http://127.0.0.1:1081/")
 	recorded := Recorded()

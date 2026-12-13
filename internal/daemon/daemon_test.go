@@ -823,6 +823,50 @@ func TestNewPasswordDuringTheKeyringReadIsUsed(t *testing.T) {
 	}
 }
 
+// TD-2: a refused password is not sent again by the next core (login, update, Repair) until a
+// new one is stored or the student tries again.
+func TestARefusedPasswordStaysRefusedAfterARestart(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "auth_fail")
+	d := h.start(nil)
+	readEOF(t, h.client(), 10*time.Second)
+	waitState(t, d, AuthFailed)
+	n := len(h.pwLines())
+	restart := func() *Daemon {
+		d.Stop()
+		<-h.done
+		h.d = nil
+		return h.start(nil)
+	}
+	d = restart()
+	readEOF(t, h.client(), 10*time.Second)
+	waitState(t, d, AuthFailed)
+	if got := len(h.pwLines()); got != n {
+		t.Fatalf("the next core sent the refused password again: %d -> %d", n, got)
+	}
+	// Try again: one sign-in.
+	d.RequestConnect()
+	if !waitFor(5*time.Second, func() bool { return len(h.pwLines()) == n+1 }) {
+		t.Fatal("try again did not sign in", h.pwLines())
+	}
+	waitState(t, d, AuthFailed)
+	// A new password: the next core uses it.
+	h.mu.Lock()
+	h.password = []byte("second")
+	h.mu.Unlock()
+	t.Setenv("FAKE_MODE", "ok")
+	if err := d.SetPassword("second"); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, d, Connected)
+	d.RequestDisconnect()
+	waitState(t, d, Idle)
+	d = restart()
+	if s, _ := d.snapshot(); s != Idle {
+		t.Fatal("a new core with a good password starts in", s)
+	}
+}
+
 func pidOf(tun Tunnel) int {
 	if t, ok := tun.(*tunnel.Tunnel); ok {
 		return t.Pid()
