@@ -2214,3 +2214,46 @@ the reviewers (no Mac here); the guard's darwin code was cross-compiled and read
   requestListeningState does nothing (it is redrawn whenever the panel opens).
 - Site and CI: a 32-bit Android tablet in desktop mode is told "this phone" (the download is
   right); macos-trash's worst-case waits leave little room before its 30-minute limit.
+
+## December burn-down, round 1
+
+Scope: the whole repository at dbe23ba (after PR #91, the Windows package for the Microsoft
+Store), five reviewers in the same five areas as before: the core's connect path and local API;
+the core's system parts; the desktop apps, page and installers; the phones; the site with CI and
+texts. **No Critical or High.** Five Medium, four of them in the Windows package, which is not
+offered to anyone yet (the site's Store link is empty).
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| DC-3 | Setup version on Windows: a hand-written `host` in config.toml starting with `-` (for example `--config=FILE`) became an option of the elevated openconnect, so a program of the user could run code as administrator | Medium | fixed: such a host is refused, and `--` goes before the host in every openconnect command line |
+| DS-1 | Windows package: the rule for the websites never went on when the status port was busy at the core's start (setup version still running, or another account) | Medium | fixed: it goes on once the port is the core's (TestPackageRuleGoesOnOnceTheStatusPortIsFree fails before) |
+| DC-2, DS-2 | Windows package: every start replaced the proxy setting the user chose since | Medium | fixed: once the rule went on, a later setting of the user's stays (TestWindowsInstallOnceKeepsALaterSetting) |
+| DC-1, DD-1 | Windows package: removing the app left password, TOTP secret and sync key in Credential Manager (MSIX runs no uninstaller), against what the privacy page says | Medium | fixed: the package keeps them in an encrypted file of its own (key sealed with DPAPI for the account), which Windows deletes with the app; privacy page says so |
+| DW-1 | Site with a Store link: the setup was called "full version, also for apps outside the browser", which it is not | Medium | fixed: "Setup file from this website (needs administrator rights)" in all six languages |
+
+### Fixed with this round (Low)
+
+- Windows package: no Wintun warning in its log; no Repair (there is no installer to run again);
+  the in-process tunnel tells the gateway "win" like openconnect.exe; the manifest no longer
+  lists Japanese; its startup task starts the window hidden; it opens otpauth:// links.
+- Android: a rule poll cancelled while it was refreshing took down the next poll's tunnel for up
+  to 30 s (VPN off and on again quickly); the widget showed "on" after the app's process ended
+  without stopping the VPN (force stop, crash).
+- iPhone: the Control Center switch let the open app start its core again before the VPN said
+  "connecting" (a few seconds' delay or one failed start).
+- CI: a newer push to a pull request ends its older run.
+
+### Left as they are (Low), round 1
+
+- Windows package: removing the app while the rule is on leaves the rule (MSIX runs no code at
+  removal). Browsers then go direct; a setting the user had before the first start is not put
+  back. Only a program of another account listening on 127.0.0.1:1081 could then serve this
+  account's rule.
+- Windows package: in-process, the SOCKS port is taken only after the login, so a port taken
+  during a long Duo push costs one more push; with both versions installed, the setup's
+  installer ends the package's window and core by name until the next login.
+- Mac: the app's re-registration (PR #90) also runs once right after a first install.
+- Site: Windows 7/8.1 and 32-bit Windows are offered the setup, which refuses at the end; an
+  empty line under the Windows guide; the Mac "Open Anyway" help (PR #92) shows only after a
+  download click.
+- CI: the in-process Windows core is built in the job every release needs.
