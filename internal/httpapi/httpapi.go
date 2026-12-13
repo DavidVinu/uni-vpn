@@ -299,7 +299,7 @@ func (h headers) get(key string) (string, bool) {
 
 func (s *Server) handle(c net.Conn) {
 	// Before reading: a client that sends its request and closes at once is still listed.
-	other := s.otherAccount(c)
+	other, service := s.otherAccount(c)
 	r := bufio.NewReader(c)
 	c.SetReadDeadline(time.Now().Add(ioTimeout))
 	head, ok := readHead(r)
@@ -337,7 +337,7 @@ func (s *Server) handle(c net.Conn) {
 	}
 	limit := MaxBody
 	if v, _ := hdrs.get("x-uni-vpn"); v == "1" && parts[0] == "POST" && strings.SplitN(target, "?", 2)[0] == pictureRoute &&
-		s.getsThrough(hdrs, other) {
+		s.getsThrough(hdrs, other || service) {
 		limit = MaxPictureBody
 	}
 	if err != nil || length > limit {
@@ -377,6 +377,10 @@ func (s *Server) handle(c net.Conn) {
 		s.refuse(c, path, hdrs)
 		return
 	}
+	if service && !(method == "GET" && path == "/proxy.pac") {
+		s.refuse(c, path, hdrs)
+		return
+	}
 	status, ctype, payload := s.routeSafe(method, path, query, hdrs, body)
 	s.respond(c, status, ctype, payload, hdrs)
 }
@@ -391,19 +395,24 @@ func (s *Server) getsThrough(hdrs headers, other bool) bool {
 		(s.Token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) == 1)
 }
 
-// otherAccount fails open: when the system cannot tell, the request goes through.
-func (s *Server) otherAccount(c net.Conn) bool {
+// otherAccount fails open: when the system cannot tell, the request goes through. A service
+// (sockowner.ErrServiceClient), which may be another account's program in session 0 on Windows,
+// gets only the PAC file: the system's proxy service and antivirus web shields fetch it.
+func (s *Server) otherAccount(c net.Conn) (other, service bool) {
 	if s.OtherAccount == nil {
-		return false
+		return false, false
 	}
 	other, err := s.OtherAccount(c)
+	if errors.Is(err, sockowner.ErrServiceClient) {
+		return false, true
+	}
 	if err != nil {
 		s.lookupWarning.Do(func() {
 			s.log.Warn(fmt.Sprintf("Could not tell which account a connection comes from: %s", err))
 		})
-		return false
+		return false, false
 	}
-	return other
+	return other, false
 }
 
 // otherAccountPage reloads itself once this account's own uni-vpn has the port (the other
