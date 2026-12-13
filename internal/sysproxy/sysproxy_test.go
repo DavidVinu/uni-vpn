@@ -885,8 +885,9 @@ func TestInstallGivesTheRuleANewAddress(t *testing.T) {
 }
 
 // A network service added after the install (a dock's Ethernet, an iPhone over USB) gets our
-// rule too, backed up first so that uninstalling turns it off again. Services the backup knows
-// keep what the user set, and so do services with a setting of their own.
+// rule too, backed up first so that uninstalling turns it off again. A service the backup knows
+// that lost its setting (emptied by a network profile) gets our rule again; one switched off
+// with its address kept stays off, and services with a setting of their own keep it.
 func TestMacCoverGivesNewServicesTheRule(t *testing.T) {
 	backup := tempBackup(t, "b.json")
 	before := `{"services": {"Wi-Fi": {"url": "", "enabled": false}, "Ethernet": {"url": "", "enabled": false}}}`
@@ -915,11 +916,28 @@ func TestMacCoverGivesNewServicesTheRule(t *testing.T) {
 	}
 	r := &runner{answers: answers("URL: " + ours + "\nEnabled: Yes\n")}
 	mac(r).Cover(1081, backup)
-	if got := setOn(r); !reflect.DeepEqual(got, []string{"USB 10/100/1000 LAN"}) {
+	if got := setOn(r); !reflect.DeepEqual(got, []string{"Ethernet", "USB 10/100/1000 LAN"}) {
 		t.Fatal(r.calls)
 	}
 	after := `{"services": {"Wi-Fi": {"url": "", "enabled": false}, "Ethernet": {"url": "", "enabled": false}, "USB 10/100/1000 LAN": {"url": "", "enabled": false}}}`
 	if got := readBackup(t, backup); got != after {
+		t.Fatal(got)
+	}
+	// Wi-Fi emptied since the install (a profile such as eduroam's replaced its proxy
+	// settings): it gets our rule again; a service off with a URL and a foreign URL stay.
+	os.WriteFile(backup, []byte(before), 0o600)
+	r = &runner{answers: []answer{
+		{"networksetup -listallnetworkservices", 0, "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\nEthernet\nThunderbolt Bridge\niPhone USB\n"},
+		{"networksetup -getautoproxyurl Wi-Fi", 0, "URL: (null)\nEnabled: No\n"},
+		{"networksetup -getautoproxyurl Ethernet", 0, "URL: " + ours + "\nEnabled: No\n"},
+		{"networksetup -getautoproxyurl Thunderbolt Bridge", 0, "URL: " + ours + "\nEnabled: Yes\n"},
+		{"networksetup -getautoproxyurl iPhone USB", 0, "URL: http://corp/wpad.dat\nEnabled: Yes\n"},
+	}}
+	mac(r).Cover(1081, backup)
+	if got := setOn(r); !reflect.DeepEqual(got, []string{"Wi-Fi"}) {
+		t.Fatal(r.calls)
+	}
+	if got := readBackup(t, backup); !strings.Contains(got, `"Wi-Fi": {"url": "", "enabled": false}`) {
 		t.Fatal(got)
 	}
 	// Our rule on no service (turned off, or not installed): nothing changes.

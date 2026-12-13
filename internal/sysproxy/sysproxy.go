@@ -479,8 +479,8 @@ func (s *System) Refresh(httpPort int) {
 
 // Cover gives our rule to macOS network services added since the install (a dock's Ethernet,
 // an iPhone over USB): each service has its own setting, and the browsers follow the one in
-// use. Only while another service uses our rule, and only services without an automatic proxy
-// that the backup does not know, each backed up first, so that uninstalling turns it off again.
+// use. Only while another service uses our rule, and only services without an automatic proxy,
+// each backed up first when the backup does not know it, so that uninstalling turns it off again.
 // Our rule switched off (the uni-vpn of another account waits for the port, Withdraw) is
 // switched on again, while this account's install has its backup. On Linux the session files
 // get our lines while the rule is ours (installed by an earlier version). Errors are ignored.
@@ -527,9 +527,33 @@ func (s *System) Cover(httpPort int, backup string) {
 		return
 	}
 	unset := func(svc Service) bool { return !svc.Enabled && svc.URL == "" }
-	for _, name := range backUpNew(backup, now, httpPort, unset) {
-		_ = s.set("networksetup", "-setautoproxyurl", name, ours)
+	backUpNew(backup, now, httpPort, unset)
+	// Known services emptied since the install get the rule again too: installing a network
+	// profile (eduroam's) replaces a service's proxy settings and drops our address with them.
+	// The backup keeps what they had before, so uninstalling still restores that.
+	known := backedUp(backup)
+	for _, svc := range now.Mac.Services {
+		if unset(svc) && known[svc.Name] {
+			_ = s.set("networksetup", "-setautoproxyurl", svc.Name, ours)
+		}
 	}
+}
+
+// backedUp: the names of the macOS services in the backup; none when it cannot be read.
+func backedUp(backup string) map[string]bool {
+	data, err := os.ReadFile(backupOr(backup))
+	if err != nil {
+		return nil
+	}
+	var saved Snapshot
+	if err := saved.UnmarshalJSON(data); err != nil || saved.Mac == nil {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, svc := range saved.Mac.Services {
+		known[svc.Name] = true
+	}
+	return known
 }
 
 // backUpNew adds the macOS services in now that the backup does not know and that keep
