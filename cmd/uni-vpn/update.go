@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"time"
 
+	"github.com/DavidVinu/uni-vpn/internal/config"
 	"github.com/DavidVinu/uni-vpn/internal/daemon"
 	"github.com/DavidVinu/uni-vpn/internal/platform"
 	"github.com/DavidVinu/uni-vpn/internal/service"
@@ -35,11 +37,24 @@ func executable() string {
 	return exe
 }
 
-// coreUpdater is the service's updater; it first removes what the last update moved aside.
-func coreUpdater() *updater.Updater {
-	u := updater.New(daemon.Commit)
-	u.RemoveOld()
-	return u
+// trial counts this start while the version the last update installed is on trial
+// (updater.StartTrial). It returns a note for the log, and back when the previous version is
+// in place again and this one must start that.
+func trial(u *updater.Updater, now time.Time) (note string, back bool) {
+	bad, err := u.StartTrial(now)
+	switch {
+	case err != nil:
+		return "Update: " + err.Error(), false
+	case bad != "":
+		return fmt.Sprintf("Version %s did not start %d times, back to the previous version", bad[:7], updater.TrialStarts+1), true
+	}
+	return "", false
+}
+
+// selftest reads config.toml as the daemon would, for the updater's test of a new version
+// (updater.smokeTest): a problem in the file is the daemon's to show, a crash is not.
+func selftest(configArg string) {
+	_, _ = config.Load(configArg)
 }
 
 // selfUpdater is what "uni-vpn update" needs of *updater.Updater.

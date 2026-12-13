@@ -113,6 +113,28 @@ root with `.git` never update themselves.
 `uni-vpn-core update` checks right away, installs what it finds and restarts the service
 (`--dry-run` only says what it would do).
 
+The smoke test is `<staged>/bin/uni-vpn-core --version --selftest`: a version that knows
+`--selftest` reads config.toml (read only) before it prints the version line, an older one
+ignores it.
+
+Going back (`internal/updater/rollback.go`), one generation. Before replacing anything the install
+copies every file it replaces or removes into `.uni-vpn-core-previous/files/` next to the install
+root, with the old `.core-files` and `.commit` and the list of files it adds, and writes
+`<root>/.update-trial` (new commit and version, start count, time). The `daemon` command counts
+each start right after it takes the lock, before the log, config.toml, sync and the ports. A
+daemon that has served its ports for a minute deletes the trial file; the copy stays until the
+next update. A trial file of another commit is deleted (an install that stopped before the
+program, or an installer's). On the 4th start within 10 minutes the core puts the copy back (the
+program last; on Windows the running .exe goes to `.old` as in an update), removes the added
+files, writes the commit to `<root>/.update-skip`, logs it and restarts into the previous version
+(exec, or exit 75 to the Windows supervisor). Check and FromPackage refuse that commit; the next
+one is installed as usual. The Windows supervisor starts a new version on trial that fails again
+(at most 5 times) so that it can count its starts. There is nothing to go back to when the
+previous version was installed by an updater without this (then the count just stops), and the
+guard on macOS is not part of the updates. The Windows package (MSIX) never updates itself, and
+the .deb/.rpm only through the user's copy (`uni-vpn-open`), which this covers. Uninstalling
+removes the copy (setup, `[UninstallDelete]`).
+
 Restart after an update: `syscall.Exec` of the new binary with the same arguments on Linux and
 macOS; on Windows exit 75 when `UNI_VPN_SUPERVISED` is set, otherwise stay as a supervisor that
 starts the new binary until it exits with something other than 75.

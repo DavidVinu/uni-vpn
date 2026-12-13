@@ -3,9 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DavidVinu/uni-vpn/internal/daemon"
 	"github.com/DavidVinu/uni-vpn/internal/updater"
@@ -31,7 +35,7 @@ func TestVersionLineCarriesTheCommit(t *testing.T) {
 func TestWindowsSupervisesTheNewProgram(t *testing.T) {
 	codes := []int{updater.RestartExit, updater.RestartExit, 0}
 	var envs [][]string
-	rc := supervise(func(string) string { return "" }, []string{"PATH=/bin"}, func(env []string) int {
+	rc := supervise(func(string) string { return "" }, []string{"PATH=/bin"}, func() bool { return false }, func(env []string) int {
 		envs = append(envs, env)
 		code := codes[0]
 		codes = codes[1:]
@@ -48,9 +52,63 @@ func TestWindowsChildHandsBackToItsSupervisor(t *testing.T) {
 			return "1"
 		}
 		return ""
-	}, nil, func([]string) int { t.Fatal("nested"); return 0 })
+	}, nil, func() bool { return true }, func([]string) int { t.Fatal("nested"); return 0 })
 	if rc != updater.RestartExit {
 		t.Fatal(rc)
+	}
+}
+
+// A new version on trial that fails is started again until it goes back (exit 75 for the
+// restart) and the previous one runs; a failure outside a trial ends the supervisor as before.
+func TestWindowsSupervisorStartsAVersionOnTrialAgain(t *testing.T) {
+	onTrial := true
+	runs := 0
+	rc := supervise(func(string) string { return "" }, nil, func() bool { return onTrial }, func([]string) int {
+		runs++
+		switch {
+		case runs <= updater.TrialStarts:
+			return 2 // panic
+		case runs == updater.TrialStarts+1:
+			onTrial = false // went back
+			return updater.RestartExit
+		}
+		return 1 // the previous version, failing for another reason
+	})
+	if rc != 1 || runs != updater.TrialStarts+2 {
+		t.Fatal(rc, runs)
+	}
+	// One that never goes back is not started for ever.
+	runs = 0
+	rc = supervise(func(string) string { return "" }, nil, func() bool { return true }, func([]string) int { runs++; return 2 })
+	if rc != 2 || runs != updater.TrialStarts+2 {
+		t.Fatal(rc, runs)
+	}
+}
+
+// The smoke test of a new version: --version --selftest reads config.toml and prints the
+// version, also for a config.toml the daemon would show as broken.
+func TestSelftestReadsTheConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, []byte("university = 3\n"), 0o600)
+	if rc := run([]string{"--config", path, "--version", "--selftest"}); rc != 0 {
+		t.Fatal(rc)
+	}
+	if rc := run([]string{"--version", "--selftest"}); rc != 0 {
+		t.Fatal(rc)
+	}
+}
+
+func TestTrialNoteForTheLog(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	os.MkdirAll(filepath.Join(root, "bin"), 0o755)
+	u := &updater.Updater{Root: root, Commit: commitB}
+	if note, back := trial(u, time.Now()); note != "" || back {
+		t.Fatal(note, back)
+	}
+	os.WriteFile(filepath.Join(root, updater.TrialFile), []byte(`{"commit":"`+commitB+`","starts":3,"since":`+
+		fmt.Sprint(time.Now().Unix())+`}`), 0o644)
+	if note, back := trial(u, time.Now()); back || !strings.Contains(note, "no copy of the previous version") {
+		t.Fatal(note, back)
 	}
 }
 

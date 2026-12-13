@@ -101,6 +101,8 @@ Filename: "{app}\bin\uni-vpn-core.exe"; Parameters: "uninstall --yes"; Flags: ru
 Type: filesandordirs; Name: "{app}"
 ; An update that waited for the VPN to go idle (the uninstall ends the service without a clean stop).
 Type: filesandordirs; Name: "{commonpf64}\.uni-vpn-core-update-*"
+; The copy of the version before the last update (internal/updater/rollback.go).
+Type: filesandordirs; Name: "{commonpf64}\.uni-vpn-core-previous"
 
 [Code]
 function SameAccount(): Boolean;
