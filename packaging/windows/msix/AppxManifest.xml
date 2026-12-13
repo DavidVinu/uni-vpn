@@ -33,7 +33,7 @@
       <Extensions>
         <!-- otpauth:// links (the MFA portal's "follow this link"): the link is the argument. -->
         <uap:Extension Category="windows.protocol">
-          <uap:Protocol Name="otpauth" Parameters="&quot;%1&quot;" />
+          <uap:Protocol Name="otpauth" />
         </uap:Extension>
       </Extensions>
     </Application>
