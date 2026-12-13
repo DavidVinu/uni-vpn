@@ -15,6 +15,9 @@ class UniVpnApp : Application() {
             NotificationChannel(UniVpnService.CHANNEL, getString(R.string.channel), NotificationManager.IMPORTANCE_LOW)
                 .apply { setShowBadge(false) },
         )
+        // A process that ended without onDestroy (force-stop, crash) left the widget "on". The
+        // tile redraws itself when the panel opens.
+        VpnWidget.update(this)
     }
 }
 
