@@ -2257,3 +2257,49 @@ offered to anyone yet (the site's Store link is empty).
   empty line under the Windows guide; the Mac "Open Anyway" help (PR #92) shows only after a
   download click.
 - CI: the in-process Windows core is built in the job every release needs.
+
+## December burn-down, round 2
+
+Scope: the branch after round 1 (3dc4163), five reviewers split by flow instead of package:
+the core's state machine and local API; tunnels, login and setup; system parts, updates, sync
+and installers; the page, shells, site and CI (page driven in headless Chromium against real
+cores); the phones plus a review of every round-1 fix (`--` checked against the real openconnect
+9.12). **No Critical or High.** Seven Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| RA-1 | Each wake from sleep signed in again when the VPN was used in the last minute before sleep, and each sign-in renewed that minute: a Mac with Power Nap could send Duo pushes all night | Medium | fixed: use from before the sleep no longer counts; use right after the wake still does (TestResumeWithoutUseDoesNotSignInAgain, TestResumeKeepsUseAfterTheWake) |
+| RB-1 | Kassel (both entries) now signs in only on a web page (SAML): every connect failed after setup | Medium | fixed: listed as web sign-in, not supported yet |
+| RB-2 | Windows package: the profile's sign-in group and "no web sign-in" never reached the in-process openconnect (Stanford, UIUC ended in "web sign-in required") | Medium | fixed: the Windows libopenconnect gets the same patch as the iPhone's (TestAuthGroupInTheFirstRequest, replaying Stanford's answers) |
+| RB-3 | Windows package: the extra certificates (internal/certs) were never trusted in-process (OSU, HKU) | Medium | fixed: openconnect_set_cafile with the same file as the setup version (TestCAFileIsTrusted) |
+| RC-1 | Sync: a stolen device could rewrite another device's row with its own key, so removing it sealed the new key for the thief and locked the real device out | Medium | fixed: a device's row counts only when the device wrote it, keys are pinned when first seen, removal seals only to pinned keys, a device repairs its own row (TestStolenDeviceCannotTakeAnotherDevicesRow and two more) |
+| RC-2 | A manual proxy (company proxy, Clash, v2rayN) was silently bypassed: our rule sent every other site direct | Medium | fixed: the rule sends other sites to the user's manual proxy (Windows, macOS, GNOME, KDE), honouring its bypass list; setup says so |
+| RC-3 | A release whose core passes `--version` but fails at start would strand every updated desktop (the update check lives in the core) | Medium | fixed: updates keep the previous files; a new core that does not settle within four starts in 10 minutes puts them back and that commit is not installed again; the smoke test also reads config.toml |
+
+### Fixed with this round (Low)
+
+- An automatic update could install while Repair ran.
+- Windows package: a damaged or unopenable key file now gets a new key instead of failing every
+  password read for good; its start failures show the "another program is in the way" text
+  instead of "Click Repair"; a manual proxy set after the first start is kept.
+- A config.toml host starting with `-` gets the address text. TAMU's and Waterloo's sign-in
+  groups were gone; they now name the remaining ones.
+
+### Left as they are (Low), round 2
+
+- TAMU retires its Cisco VPN on 2026-12-23 (noted in its entry); decide then.
+- Sync: a member can still add a device row under an id of its own (looks like a newly linked
+  device, needs a protocol change); a key planted before a device first sees the real one is
+  pinned; removals made on an older version still seal to the rows' keys.
+- Manual proxy: a change while the core runs reaches browsers when they reload the rule; address
+  ranges and ports in bypass lists are ignored; KDE's reversed list; proxies with a password.
+- Rollback: not run on a real Windows or Mac; if the release that goes back is the first one that
+  added the Mac app window, the login item can still name it (every current user has it).
+- Halle and Flensburg may now ask for a one-time code ("PASSCODE:"); not verifiable without an
+  account. A TOTP file left by a crash during sign-in stays in the log folder; an unreadable
+  ~/.apport-ignore.xml is replaced; a `%` in the Windows install path; a page reload during
+  Heidelberg's first short-way setup lands on Settings instead of "All set"; the Mac .pkg does
+  not refuse an older version; the relay charges a failed group update; macOS sets the rule only
+  in the current network location; a shared NFS home; uninstall leaves other Windows accounts'
+  rules; the pairing direction comes only from the code; the Store's otpauth protocol is not
+  tested on Windows.
