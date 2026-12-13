@@ -134,6 +134,7 @@ func cmdDaemon(configArg string) int {
 			select {
 			case <-time.After(updater.TrialSettle):
 				u.EndTrial()
+				stopRecordingCrashes()
 			case <-ran:
 			}
 		},

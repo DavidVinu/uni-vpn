@@ -81,6 +81,9 @@ func recordCrashes(path string) {
 	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
 }
 
+// stopRecordingCrashes closes the crash file again once the trial is over.
+func stopRecordingCrashes() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) }
+
 // selftest reads config.toml as the daemon would, for the updater's test of a new version
 // (updater.smokeTest): a problem in the file is the daemon's to show, a crash is not.
 func selftest(configArg string) {

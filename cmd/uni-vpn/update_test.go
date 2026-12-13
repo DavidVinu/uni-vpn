@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -104,6 +105,7 @@ func TestTrialNoteForTheLog(t *testing.T) {
 	os.MkdirAll(filepath.Join(root, "bin"), 0o755)
 	u := &updater.Updater{Root: root, Commit: commitB}
 	crashes := filepath.Join(t.TempDir(), "crash.log")
+	t.Cleanup(stopRecordingCrashes)
 	if note, back := trial(u, time.Now(), crashes); note != "" || back {
 		t.Fatal(note, back)
 	}
@@ -121,6 +123,8 @@ func TestTrialTellsACrashFromAStop(t *testing.T) {
 	os.MkdirAll(filepath.Join(root, "bin"), 0o755)
 	u := &updater.Updater{Root: root, Commit: commitB}
 	crashes := filepath.Join(t.TempDir(), "logs", "crash.log")
+	// trial keeps the crash file open; Windows cannot remove an open file.
+	t.Cleanup(stopRecordingCrashes)
 	now := time.Now()
 	writeTrial := func() {
 		os.WriteFile(filepath.Join(root, updater.TrialFile), []byte(`{"commit":"`+commitB+`","starts":2,"since":`+
@@ -141,6 +145,24 @@ func TestTrialTellsACrashFromAStop(t *testing.T) {
 	if !strings.Contains(string(data), `"starts":3`) || strings.Contains(string(data), `"ready"`) {
 		t.Fatal(string(data))
 	}
+	if !holdsOpen(crashes) && runtime.GOOS == "linux" {
+		t.Fatal("the crash file is not recorded to")
+	}
+	stopRecordingCrashes()
+	if holdsOpen(crashes) {
+		t.Fatal("the crash file stays open after the trial")
+	}
+}
+
+// holdsOpen tells whether this process has path open (Linux only).
+func holdsOpen(path string) bool {
+	fds, _ := os.ReadDir("/proc/self/fd")
+	for _, fd := range fds {
+		if target, err := os.Readlink(filepath.Join("/proc/self/fd", fd.Name())); err == nil && target == path {
+			return true
+		}
+	}
+	return false
 }
 
 // The supervisor gives every version on trial its retries: one that went back used them up.
