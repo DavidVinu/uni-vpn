@@ -1620,9 +1620,12 @@ func TestPackageOffersNoRepair(t *testing.T) {
 	platform.Packaged = true
 	t.Cleanup(func() { platform.Packaged = false })
 	d := newHarness(t).start(nil)
-	d.forceSet(Error, messages.StartFailed)
-	if statusValue(t, d, "message_id") != "start_failed" || statusValue(t, d, "action") != nil {
-		t.Fatal(statusValue(t, d, "action"))
+	// Nor a text that says to click it: there a start fails only for want of a free local port.
+	for _, m := range []messages.Message{messages.StartFailed, messages.ProgramMissing} {
+		d.forceSet(Error, m)
+		if statusValue(t, d, "message_id") != "port_in_use" || statusValue(t, d, "action") != nil {
+			t.Fatal(m.ID, statusValue(t, d, "message_id"), statusValue(t, d, "action"))
+		}
 	}
 	d.forceSet(Error, messages.PasswordMissing)
 	if statusValue(t, d, "action") != "password" {

@@ -777,6 +777,11 @@ func (d *Daemon) shownLocked() messages.Message {
 	if d.message.Action == "repair" && d.repairingLocked() {
 		return messages.Repairing
 	}
+	// No Repair in the Windows package, and there a start fails only for want of a free local
+	// port (libtunnel).
+	if platform.Packaged && (d.message == messages.StartFailed || d.message == messages.ProgramMissing) {
+		return messages.PortInUse
+	}
 	return d.message
 }
 
