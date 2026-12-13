@@ -46,8 +46,8 @@ class RegistryTests(unittest.TestCase):
 
     def test_saml_universities_are_marked(self):
         self.assertEqual(sorted(p.id for p in unis.registry().values() if p.mfa == "saml"),
-                         ["asu", "carleton", "fu-berlin", "hs-offenburg", "oxford", "th-koeln", "ucf", "uga", "unc",
-                          "uni-hamburg", "utexas"])
+                         ["asu", "carleton", "fu-berlin", "hs-offenburg", "kassel", "kassel-students", "oxford",
+                          "th-koeln", "ucf", "uga", "unc", "uni-hamburg", "utexas"])
 
     def test_profiles_from_the_probes(self):
         self.assertEqual(unis.get("marburg").authgroup, "unimr-vpn-staff-Passwort+2FA")
@@ -74,8 +74,10 @@ class RegistryTests(unittest.TestCase):
                                      ("ncsu-students", "authgroup", "2-Student"),
                                      ("uottawa-students", "usergroup", "students"),
                                      ("hku-students", "username_suffix", "@connect.hku.hk"),
-                                     ("kassel", "mfa", "duo_push"), ("kassel-students", "mfa", "none"),
-                                     ("kassel-students", "os", "win")]:
+                                     ("kassel-students", "os", "win"),
+                                     # The only group the gateway lists.
+                                     ("tamu", "authgroup", "tunnel_all_traffic"),
+                                     ("uwaterloo", "authgroup", "UW-General")]:
             self.assertEqual(getattr(unis.get(uni_id), field), value, uni_id)
         for uni_id, suffix in [("uni-jena", "@uni-jena.de"), ("uni-weimar", "@uni-weimar.de"), ("thu", "@thu.de")]:
             self.assertEqual(unis.get(uni_id).username_suffix, suffix)

@@ -159,9 +159,9 @@
       "host": "univpn.uni-kassel.de",
       "useragent": "AnyConnect Windows 5.1.18.314",
       "os": "win",
-      "mfa": "duo_push",
+      "mfa": "saml",
       "aliases": ["Universitaet Kassel"],
-      "notes": "Needs a Windows client identity; the exact user agent is a guess. Since 2025-09-16 staff (also Lehrbeauftragte, Hilfskräfte, secondary accounts) confirm each VPN sign-in in the NetIQ Advanced Authentication app within 60 s; duo_push gives the 75 s wait."
+      "notes": "Needs a Windows client identity; the exact user agent is a guess. Checked 2026-12-13: the gateway signs in only through a web page (SAML), also for students. Before that, staff confirmed each sign-in in the NetIQ Advanced Authentication app within 60 s (duo_push)."
     },
     {
       "id": "kassel-students",
@@ -170,9 +170,9 @@
       "host": "univpn.uni-kassel.de",
       "useragent": "AnyConnect Windows 5.1.18.314",
       "os": "win",
-      "mfa": "none",
+      "mfa": "saml",
       "aliases": ["Universitaet Kassel"],
-      "notes": "Needs a Windows client identity. Students sign in with the password only."
+      "notes": "Needs a Windows client identity. Checked 2026-12-13: the gateway signs in only through a web page (SAML). Before that, students signed in with the password only."
     },
     {
       "id": "fu-berlin",
@@ -195,10 +195,10 @@
       "name": "Texas A&M University",
       "country": "US",
       "host": "connect.tamu.edu",
-      "authgroup": "tunnel_tamu_traffic",
+      "authgroup": "tunnel_all_traffic",
       "mfa": "duo_push",
       "aliases": ["TAMU", "College Station"],
-      "notes": "Profile from the university's documentation, not tested. Full tunnel group: tunnel_all_traffic. Duo pushes automatically."
+      "notes": "Profile from the university's documentation, not tested. Checked 2026-12-13: tunnel_all_traffic is the only group, and the gateway says Cisco Secure Client VPN will be retired on 2026-12-23. Duo pushes automatically."
     },
     {
       "id": "ucf",
@@ -315,7 +315,7 @@
       "name": "University of Waterloo",
       "country": "CA",
       "host": "cn-vpn.uwaterloo.ca",
-      "authgroup": "UW-General-Campus",
+      "authgroup": "UW-General",
       "mfa": "duo_push",
       "aliases": ["Waterloo"],
       "notes": "Profile from the university's documentation, not tested. User name: the WatIAM ID without @uwaterloo.ca."

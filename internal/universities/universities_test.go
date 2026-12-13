@@ -110,7 +110,7 @@ func TestSAMLUniversitiesAreMarked(t *testing.T) {
 		}
 	}
 	sort.Strings(saml)
-	want := []string{"asu", "carleton", "fu-berlin", "hs-offenburg", "oxford", "th-koeln", "ucf", "uga", "unc", "uni-hamburg", "utexas"}
+	want := []string{"asu", "carleton", "fu-berlin", "hs-offenburg", "kassel", "kassel-students", "oxford", "th-koeln", "ucf", "uga", "unc", "uni-hamburg", "utexas"}
 	if !slices.Equal(saml, want) {
 		t.Fatalf("saml = %v", saml)
 	}
@@ -148,9 +148,10 @@ func TestProfilesFromTheProbes(t *testing.T) {
 		// The last step is a link in a list (Change), not a field to type in.
 		{"hku", "mfa_pictures", strings.Join(mustGet(t, "hku").MFAPictures, " "), "generic-1.svg generic-2.svg generic-3.svg hku-4.svg"},
 		{"hku-students", "mfa_pictures", strings.Join(mustGet(t, "hku-students").MFAPictures, " "), "generic-1.svg generic-2.svg generic-3.svg hku-4.svg"},
-		{"kassel", "mfa", mustGet(t, "kassel").MFA, "duo_push"},
-		{"kassel-students", "mfa", mustGet(t, "kassel-students").MFA, "none"},
 		{"kassel-students", "os", mustGet(t, "kassel-students").OS, "win"},
+		// The only group the gateway lists.
+		{"tamu", "authgroup", mustGet(t, "tamu").Authgroup, "tunnel_all_traffic"},
+		{"uwaterloo", "authgroup", mustGet(t, "uwaterloo").Authgroup, "UW-General"},
 		// Gateways that refuse the bare login.
 		{"uni-jena", "username_suffix", mustGet(t, "uni-jena").UsernameSuffix, "@uni-jena.de"},
 		{"uni-weimar", "username_suffix", mustGet(t, "uni-weimar").UsernameSuffix, "@uni-weimar.de"},

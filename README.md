@@ -213,8 +213,8 @@ or KDE settings at all, enter the address in Firefox's own proxy settings.
 | University of Stuttgart (students) | vpn.tik.uni-stuttgart.de | none | profile only |
 | University of Bonn | unibn-vpn.uni-bonn.de | none | profile only |
 | University of Mannheim | vpn.uni-mannheim.de | none | profile only |
-| University of Kassel (staff) | univpn.uni-kassel.de | NetIQ push | profile only |
-| University of Kassel (students) | univpn.uni-kassel.de | none | profile only |
+| University of Kassel (staff) | univpn.uni-kassel.de | sign-in on a web page (SAML) | not supported yet |
+| University of Kassel (students) | univpn.uni-kassel.de | sign-in on a web page (SAML) | not supported yet |
 | Texas A&M University | connect.tamu.edu | Duo push | profile only |
 | University of Central Florida | secure.vpn.ucf.edu | sign-in on a web page (SAML) | not supported yet |
 | Ohio State University | vpn.service.osu.edu | Duo push | profile only |
