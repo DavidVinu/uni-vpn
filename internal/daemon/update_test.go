@@ -194,6 +194,16 @@ func TestUpdateWaitsForTheConnectLoop(t *testing.T) {
 		t.Fatal("idle while there is demand")
 	}
 	d.demandUntil = 0
+	// A Repair copies files into the same folder and restarts the service itself.
+	repair := newFakeProcess()
+	d.repairProc = repair
+	if d.idleForUpdateLocked() {
+		t.Fatal("idle while a Repair runs")
+	}
+	close(repair.done)
+	if !d.idleForUpdateLocked() {
+		t.Fatal("not idle after the Repair")
+	}
 }
 
 func TestSwitchedOffChecksNothing(t *testing.T) {
