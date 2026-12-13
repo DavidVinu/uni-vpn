@@ -6,13 +6,17 @@ import (
 	"errors"
 	"net"
 	"os"
+	"sync"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-var procGetExtendedTcpTable = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
+var (
+	procGetExtendedTcpTable   = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
+	procWTSEnumerateProcesses = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSEnumerateProcessesW")
+)
 
 const (
 	tcpTableOwnerPIDListener    = 3 // TCP_TABLE_OWNER_PID_LISTENER
@@ -21,6 +25,15 @@ const (
 
 // self is this process; the table names processes.
 var self = uint32(os.Getpid())
+
+// selfSID is this account, which a program in session 0 is compared with; "" when unknown.
+var selfSID = sync.OnceValue(func() string {
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return ""
+	}
+	return u.User.Sid.String()
+})
 
 // OtherAccount reports whether the client's end of c, a connection accepted on 127.0.0.1,
 // belongs to another account. An error means the system could not tell.
@@ -49,7 +62,7 @@ func owner(c net.Conn) (other, known bool, err error) {
 	if err != nil {
 		return false, false, err
 	}
-	other, err = otherSession(sessions, self, r.owner)
+	other, err = otherSession(sessions, self, r.owner, sidOf, selfSID())
 	return other, true, err
 }
 
@@ -83,7 +96,7 @@ func listenerOther(port int) (other, found bool, err error) {
 	if err != nil {
 		return false, true, err
 	}
-	other, err = otherSession(sessions, self, r.owner)
+	other, err = otherSession(sessions, self, r.owner, sidOf, selfSID())
 	return other, true, err
 }
 
@@ -145,4 +158,62 @@ func sessions() (map[uint32]uint32, error) {
 		return found, nil
 	}
 	return nil, errors.New("process list keeps growing")
+}
+
+// sidOf names the account of process pid: from its token where this account may open it, else
+// from the list of processes of Remote Desktop Services, which names other accounts' too.
+func sidOf(pid uint32) (string, error) {
+	if sid, err := tokenSID(pid); err == nil {
+		return sid, nil
+	}
+	return wtsSID(pid)
+}
+
+func tokenSID(pid uint32) (string, error) {
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return "", err
+	}
+	defer windows.CloseHandle(p)
+	var token windows.Token
+	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &token); err != nil {
+		return "", err
+	}
+	defer token.Close()
+	u, err := token.GetTokenUser()
+	if err != nil {
+		return "", err
+	}
+	return u.User.Sid.String(), nil
+}
+
+// wtsProcessInfo is WTS_PROCESS_INFOW.
+type wtsProcessInfo struct {
+	SessionID   uint32
+	ProcessID   uint32
+	ProcessName *uint16
+	UserSid     *windows.SID
+}
+
+func wtsSID(pid uint32) (string, error) {
+	if err := procWTSEnumerateProcesses.Find(); err != nil {
+		return "", err
+	}
+	var list *wtsProcessInfo
+	var count uint32
+	r, _, err := procWTSEnumerateProcesses.Call(0, 0, 1, uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&count)))
+	if r == 0 {
+		return "", err
+	}
+	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(list)))
+	for _, p := range unsafe.Slice(list, count) {
+		if p.ProcessID != pid {
+			continue
+		}
+		if p.UserSid == nil {
+			return "", errors.New("the system does not name the program's account")
+		}
+		return p.UserSid.String(), nil
+	}
+	return "", errors.New("the client's program has ended")
 }

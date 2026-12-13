@@ -122,21 +122,43 @@ func (t *Tunnel) options(stdin []byte, totp string) octunnel.Options {
 }
 
 // caFile is internal/certs' certificates for the library, like the program's --cafile. On iOS
-// the phone's trust store gets them instead (octunnel's trust_ios.go). GnuTLS on Windows opens
-// the file in the system's code page, so a path with other characters gets none.
+// the phone's trust store gets them instead (octunnel's trust_ios.go).
 func (t *Tunnel) caFile() string {
 	if platform.IsIOS || t.TokenDir == "" {
 		return ""
 	}
-	path := filepath.Join(t.TokenDir, tunnel.CAFileName)
-	if platform.IsWindows {
-		for i := 0; i < len(path); i++ {
-			if path[i] >= utf8.RuneSelf {
-				return ""
-			}
+	return caFileIn(t.TokenDir, platform.IsWindows, os.Executable)
+}
+
+// ShippedCAFile is the copy of internal/certs' certificates that the Store package has next to
+// the core (packaging/windows/build-msix.ps1), as the setup version has wintunnel.CAFileName.
+const ShippedCAFile = "extra-ca.pem"
+
+// caFileIn: the file in the token folder. GnuTLS on Windows opens it in the system's code page,
+// so where that folder's path has other characters, the copy next to the core is taken (the
+// Store package's folder under WindowsApps is ASCII); "" when that one has them too.
+func caFileIn(tokenDir string, windows bool, executable func() (string, error)) string {
+	path := filepath.Join(tokenDir, tunnel.CAFileName)
+	if windows && !ascii(path) {
+		exe, err := executable()
+		if err != nil {
+			return ""
+		}
+		path = filepath.Join(filepath.Dir(exe), ShippedCAFile)
+		if !ascii(path) {
+			return ""
 		}
 	}
 	return certs.WriteFile(path, nil)
+}
+
+func ascii(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 // Start logs in and brings the tunnel up in the background. totp is the normalized secret,

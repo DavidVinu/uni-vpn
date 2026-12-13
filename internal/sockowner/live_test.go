@@ -114,7 +114,7 @@ func TestAConnectionNeverTakenCountsAsAnotherAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	if !accepting(ln.Addr().(*net.TCPAddr).Port) {
+	if !accepting(ln.Addr().(*net.TCPAddr).Port, owner) {
 		t.Fatal("a connection never taken counts as this account's")
 	}
 }

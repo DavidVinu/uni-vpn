@@ -4,7 +4,8 @@
 # administrator. Runs after build-openconnect.sh in the same Fedora container, which installed
 # the patched MinGW libopenconnect; the core needs the DLLs build-openconnect.sh collected.
 # Into OUT-DIR: uni-vpn-core.exe (a console program, for the tests), uni-vpn-core-gui.exe (the
-# same without a console window, for the MSIX package) and the Go licences in licenses.
+# same without a console window, for the MSIX package), the Go licences in licenses and
+# extra-ca.pem (libtunnel.ShippedCAFile, here with LF line endings as the core has it).
 # Usage: packaging/windows/build-core-inprocess.sh OUT-DIR
 set -euo pipefail
 mkdir -p "$1"
@@ -17,6 +18,7 @@ build() {
 }
 build "" "$out/uni-vpn-core.exe"
 build "-H windowsgui" "$out/uni-vpn-core-gui.exe"
+cp internal/certs/extra.pem "$out/extra-ca.pem"
 packaging/go-licenses.sh windows amd64 "$out/licenses"
 # go-licenses.sh lists the build without cgo, which has no network stack.
 cp "$(go list -m -f '{{.Dir}}' gvisor.dev/gvisor)/LICENSE" "$out/licenses/gvisor.dev_gvisor-LICENSE"

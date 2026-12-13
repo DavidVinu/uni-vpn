@@ -3,7 +3,9 @@
 // same port, held by whichever uni-vpn started first. Like Tailscale's local API on Windows,
 // the system's table of TCP connections names the owner of the client's end.
 //
-// Every lookup fails open: when the system cannot tell, the request goes through.
+// Every lookup fails open: when the system cannot tell, the request goes through. A Windows
+// program in session 0 whose account is not named or is a service is the exception
+// (ErrServiceClient): only the SOCKS port lets it through.
 package sockowner
 
 import (
@@ -18,10 +20,14 @@ import (
 // service), so there is no session to compare with.
 var errNoSession = errors.New("no sign-in session to compare")
 
-// errServiceClient: on Windows, the client is a service (session 0), say an antivirus that
-// passes web traffic through itself. Another signed-in account's programs run in its own
-// session, so this tells nothing about the account.
-var errServiceClient = errors.New("the client is a service, outside any sign-in session")
+// ErrServiceClient: on Windows, the client is a service outside any sign-in session (session 0),
+// say an antivirus that passes web traffic through itself, or one whose account the system does
+// not name. The SOCKS port lets it through; the API serves it only the PAC file, and a listener
+// there is not this account's.
+var ErrServiceClient = errors.New("the client is a service, outside any sign-in session")
+
+// serviceSIDs are LocalSystem, LocalService and NetworkService.
+var serviceSIDs = map[string]bool{"S-1-5-18": true, "S-1-5-19": true, "S-1-5-20": true}
 
 // row is one end of a TCP connection in the system's table.
 type row struct {
@@ -70,8 +76,9 @@ func find(rows []row, client, server netip.AddrPort, self uint32) (row, error) {
 func otherOwner(r row, self uint32) bool { return !r.known || r.owner != self }
 
 // otherSession compares the sign-in sessions (by process id) of the client, owner, and of
-// uni-vpn, self: Windows names processes in its table, not accounts.
-func otherSession(sessions map[uint32]uint32, self, owner uint32) (bool, error) {
+// uni-vpn, self: Windows names processes in its table, not accounts. In session 0 the
+// account decides (sessionZero): sidOf names a process's account, selfSID is this one.
+func otherSession(sessions map[uint32]uint32, self, owner uint32, sidOf func(pid uint32) (string, error), selfSID string) (bool, error) {
 	ours, ok := sessions[self]
 	if !ok || ours == 0 {
 		return false, errNoSession
@@ -81,9 +88,26 @@ func otherSession(sessions map[uint32]uint32, self, owner uint32) (bool, error) 
 		return false, errors.New("the client's program has ended")
 	}
 	if theirs == 0 {
-		return false, errServiceClient
+		return sessionZero(sidOf, owner, selfSID)
 	}
 	return theirs != ours, nil
+}
+
+// sessionZero: a program outside any sign-in session. Another account can run one there too (a
+// scheduled task that runs whether its user is signed in or not, an OpenSSH session), so its
+// account decides: this account's counts as ours, a person's as another account's. A service,
+// or a program whose account the system does not name, gives ErrServiceClient.
+func sessionZero(sidOf func(pid uint32) (string, error), pid uint32, selfSID string) (bool, error) {
+	sid, err := sidOf(pid)
+	switch {
+	case err != nil || sid == "":
+		return false, ErrServiceClient
+	case sid == selfSID:
+		return false, nil
+	case serviceSIDs[sid]:
+		return false, ErrServiceClient
+	}
+	return true, nil
 }
 
 // listenerOn picks the program that takes connections to 127.0.0.1:port from rows: one that
@@ -115,10 +139,14 @@ func listenerOn(rows []row, port int) (row, bool) {
 // while its queue is full and nothing can connect. Where the table does not show it, a
 // connection asks who took it (accepting).
 func OtherAccountListens(port int) bool {
-	if other, found, err := listenerOther(port); err == nil && found {
+	other, found, err := listenerOther(port)
+	switch {
+	case errors.Is(err, ErrServiceClient):
+		return true
+	case err == nil && found:
 		return other
 	}
-	return accepting(port)
+	return accepting(port, owner)
 }
 
 // accepting connects to 127.0.0.1:port and asks who owns the other end. False when nothing
@@ -126,8 +154,8 @@ func OtherAccountListens(port int) bool {
 // has taken the connection; until then Linux names no owner. A core setup has just started
 // takes it within milliseconds, so it is asked for up to 2 s; an end that stays without owner
 // counts as another account's, as in OtherAccount (a program that does not take connections
-// cannot be told from one).
-func accepting(port int) bool {
+// cannot be told from one). A service (ErrServiceClient) is not this account's uni-vpn either.
+func accepting(port int, owner func(net.Conn) (other, known bool, err error)) bool {
 	c, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 250*time.Millisecond)
 	if err != nil {
 		return false
@@ -136,6 +164,9 @@ func accepting(port int) bool {
 	unnamed := false
 	for range 200 {
 		other, known, err := owner(c)
+		if errors.Is(err, ErrServiceClient) {
+			return true
+		}
 		if err == nil && known {
 			return other
 		}
