@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/DavidVinu/uni-vpn/internal/i18n"
 )
 
 func ids(profiles []Profile) []string {
@@ -375,8 +377,11 @@ func TestRepr(t *testing.T) {
 func TestHandWrittenHostIsNeverAnOption(t *testing.T) {
 	// openconnect would read it as an option (--config=FILE), as administrator on Windows.
 	for _, host := range []string{"--config=C:/Users/Public/x.conf", "-s", "-"} {
-		if _, err := CheckField("host", host, false); err == nil {
+		_, err := CheckField("host", host, false)
+		if err == nil {
 			t.Errorf("%q accepted", host)
+		} else if err.Error() != TextError("host", i18n.T("address.invalid")).Error() {
+			t.Errorf("%q: %v", host, err)
 		}
 	}
 	if _, err := CheckField("host", "vpn.example.org", false); err != nil {
