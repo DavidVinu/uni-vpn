@@ -149,40 +149,65 @@ func TestSCWithdrawThenInstallOnceWithManualProxy(t *testing.T) {
 
 // --- macOS ---
 
-func macManualAnswers(web string) []answer {
-	return append([]answer{
-		{"networksetup -getwebproxy Wi-Fi", 0, web},
-		{"networksetup -getsecurewebproxy Wi-Fi", 0, "Enabled: Yes\nServer: 127.0.0.1\nPort: 7890\nAuthenticated Proxy Enabled: 0\n"},
-		{"networksetup -getsocksfirewallproxy Wi-Fi", 0, "Enabled: No\nServer: \nPort: 0\nAuthenticated Proxy Enabled: 0\n"},
-		{"networksetup -getproxybypassdomains Wi-Fi", 0, "*.local\n169.254/16\n"},
-	}, macAnswers()...)
+// scutil --proxy on a Mac on Wi-Fi (en0) with our rule and the given top-level lines; the copy
+// for the interface (__SCOPED__) has a web proxy of its own, which must not count.
+func scutilAnswer(lines string) []answer {
+	return []answer{{"scutil --proxy", 0, `<dictionary> {
+  ExceptionsList : <array> {
+    0 : *.local
+    1 : 169.254/16
+  }
+  FTPPassive : 1
+` + lines + `  ProxyAutoConfigEnable : 1
+  ProxyAutoConfigURLString : http://127.0.0.1:1081/proxy.pac?v=1733000000
+  __SCOPED__ : <dictionary> {
+    en0 : <dictionary> {
+      ExceptionsList : <array> {
+        0 : *.scoped
+      }
+      HTTPEnable : 1
+      HTTPPort : 9999
+      HTTPProxy : scoped.example
+      ProxyAutoConfigEnable : 1
+      ProxyAutoConfigURLString : http://127.0.0.1:1081/proxy.pac?v=1733000000
+    }
+  }
+}
+`}}
 }
 
 func TestMacManual(t *testing.T) {
-	r := &runner{answers: macManualAnswers("Enabled: No\nServer: \nPort: 0\nAuthenticated Proxy Enabled: 0\n")}
-	got := mac(r).Manual("")
-	want := &pac.Upstream{HTTPS: "PROXY 127.0.0.1:7890", Bypass: []string{"*.local", "169.254/16"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("%+v", got)
+	for _, c := range []struct {
+		lines string
+		want  *pac.Upstream
+	}{
+		// SD-1, SB-2: the service in use has no proxy (another service's is not in scutil's view).
+		{"", nil},
+		{"  HTTPEnable : 0\n  HTTPPort : 3128\n  HTTPProxy : 10.20.0.5\n", nil},
+		{"  HTTPSEnable : 1\n  HTTPSPort : 7890\n  HTTPSProxy : 127.0.0.1\n",
+			&pac.Upstream{HTTPS: "PROXY 127.0.0.1:7890", Bypass: []string{"*.local", "169.254/16"}}},
+		{"  ExcludeSimpleHostnames : 1\n  HTTPEnable : 1\n  HTTPPort : 3128\n  HTTPProxy : proxy.corp\n" +
+			"  HTTPSEnable : 1\n  HTTPSPort : 3128\n  HTTPSProxy : proxy.corp\n",
+			&pac.Upstream{HTTP: "PROXY proxy.corp:3128", HTTPS: "PROXY proxy.corp:3128",
+				Bypass: []string{"*.local", "169.254/16", "<local>"}}},
+		{"  SOCKSEnable : 1\n  SOCKSPort : 7891\n  SOCKSProxy : 127.0.0.1\n",
+			&pac.Upstream{HTTP: "SOCKS5 127.0.0.1:7891; SOCKS 127.0.0.1:7891", HTTPS: "SOCKS5 127.0.0.1:7891; SOCKS 127.0.0.1:7891",
+				Bypass: []string{"*.local", "169.254/16"}}},
+		// SD-L3: an IPv6 server.
+		{"  HTTPEnable : 1\n  HTTPPort : 3128\n  HTTPProxy : fd00::5\n",
+			&pac.Upstream{HTTP: "PROXY [fd00::5]:3128", Bypass: []string{"*.local", "169.254/16"}}},
+	} {
+		r := &runner{answers: scutilAnswer(c.lines)}
+		if got := mac(r).Manual(""); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: %+v", c.lines, got)
+		}
+		// SB-3, SD-L1: one command.
+		if len(r.calls) != 1 {
+			t.Errorf("%d commands: %v", len(r.calls), r.calls)
+		}
 	}
-	// A disabled service is not asked.
-	if r.called("networksetup", "-getwebproxy", "Thunderbolt Bridge") {
-		t.Fatal(r.calls)
-	}
-	r = &runner{answers: macManualAnswers("Enabled: Yes\nServer: proxy.corp\nPort: 3128\nAuthenticated Proxy Enabled: 0\n")}
-	if got := mac(r).Manual(""); got.HTTP != "PROXY proxy.corp:3128" || got.HTTPS != "PROXY 127.0.0.1:7890" {
-		t.Fatalf("%+v", got)
-	}
-	r = &runner{answers: append([]answer{{"networksetup -getproxybypassdomains", 0, "There aren't any bypass domains set on Wi-Fi.\n"},
-		{"networksetup -getsocksfirewallproxy Wi-Fi", 0, "Enabled: Yes\nServer: 127.0.0.1\nPort: 7891\n"},
-		{"networksetup -get", 0, "Enabled: No\nServer: \nPort: 0\n"}}, macAnswers()...)}
-	want = &pac.Upstream{HTTP: "SOCKS5 127.0.0.1:7891; SOCKS 127.0.0.1:7891", HTTPS: "SOCKS5 127.0.0.1:7891; SOCKS 127.0.0.1:7891"}
-	if got := mac(r).Manual(""); !reflect.DeepEqual(got, want) {
-		t.Fatalf("%+v", got)
-	}
-	r = &runner{answers: append([]answer{{"networksetup -get", 0, "Enabled: No\nServer: \nPort: 0\n"}}, macAnswers()...)}
-	if got := mac(r).Manual(""); got != nil {
-		t.Fatalf("%+v", got)
+	if got := mac(&runner{answers: []answer{{"scutil", 1, ""}}}).Manual(""); got != nil {
+		t.Fatal(got)
 	}
 }
 
@@ -295,5 +320,27 @@ func TestKDEManual(t *testing.T) {
 func TestKDEInstallReportsManualProxy(t *testing.T) {
 	if got, _ := kde(&runner{answers: kdeManualAnswers("1")}).Install(1081, tempBackup(t, "b.json")); got != "manual" {
 		t.Fatal(got)
+	}
+}
+
+// SD-L3: IPv6 servers get brackets, as a rule's answer needs them.
+func TestIPv6Address(t *testing.T) {
+	for _, c := range [][3]string{
+		{"::1", "3128", "[::1]:3128"},
+		{"fd00::5", "uint32 8080", "[fd00::5]:8080"},
+		{"[::1]", "3128", "[::1]:3128"},
+		{"::1", "0", "[::1]"},
+		{"proxy.corp", "8080", "proxy.corp:8080"},
+		{"fe80::1%en0", "3128", ""},
+	} {
+		if got := hostPort(c[0], c[1]); got != c[2] {
+			t.Errorf("%q %q: %q", c[0], c[1], got)
+		}
+	}
+	if got := address("http://[::1]:3128/"); got != "[::1]:3128" {
+		t.Error(got)
+	}
+	if got := address("::1"); got != "[::1]" {
+		t.Error(got)
 	}
 }

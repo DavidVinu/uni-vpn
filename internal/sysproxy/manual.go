@@ -1,6 +1,7 @@
 package sysproxy
 
 import (
+	"net"
 	"os"
 	"regexp"
 	"strconv"
@@ -19,8 +20,8 @@ import (
 //
 // Not covered: a change of the manual server while the core runs reaches the browsers only when
 // they load the rule again (the core announces a changed rule at its next start); address
-// ranges in the bypass list (10.0.0.0/8), macOS's "exclude simple hostnames", KDE's reversed
-// list and proxies that need a password.
+// ranges in the bypass list (10.0.0.0/8), KDE's reversed list and proxies that need a
+// password.
 
 // manualTimeout is short: a browser waits for the rule meanwhile.
 const manualTimeout = 5 * time.Second
@@ -65,12 +66,16 @@ func ManualProxy() *pac.Upstream {
 var reAddress = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$`)
 
 // address is "host:port" of a setting's value ("http://host:port/" too), "" when it is none.
+// An IPv6 address alone gets brackets.
 func address(value string) string {
 	value = strings.TrimSpace(value)
 	if _, rest, ok := strings.Cut(value, "://"); ok {
 		value = rest
 	}
 	value = strings.TrimSuffix(value, "/")
+	if ip := net.ParseIP(value); ip != nil && strings.Contains(value, ":") {
+		value = "[" + value + "]"
+	}
 	if !reAddress.MatchString(value) {
 		return ""
 	}
@@ -82,8 +87,12 @@ func hostPort(host, port string) string {
 	if f := strings.Fields(port); len(f) > 0 {
 		port = f[len(f)-1] // gsettings may print the type first ("uint32 8080")
 	}
+	host = strings.TrimSpace(host)
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]" // IPv6
+	}
 	if n, err := strconv.Atoi(port); err == nil && n > 0 {
-		return address(strings.TrimSpace(host) + ":" + strconv.Itoa(n))
+		return address(host + ":" + strconv.Itoa(n))
 	}
 	return address(host)
 }
@@ -142,54 +151,58 @@ func winUpstream(server, override string) *pac.Upstream {
 	return upstream(http, https, socks, strings.Split(override, ";"))
 }
 
-var (
-	reMacEnabled = regexp.MustCompile(`(?m)^Enabled:\s*(\w+)`)
-	reMacServer  = regexp.MustCompile(`(?m)^Server:\s*(.*)$`)
-	reMacPort    = regexp.MustCompile(`(?m)^Port:\s*(\d*)`)
-)
-
-// macProxy is a networksetup -get...proxy answer's "host:port", "" when off.
-func (s *System) macProxy(get, service string) string {
-	r, err := s.read("networksetup", get, service)
-	if err != nil || r.Code != 0 {
-		return ""
-	}
-	on := reMacEnabled.FindStringSubmatch(r.Stdout)
-	server := reMacServer.FindStringSubmatch(r.Stdout)
-	if on == nil || strings.ToLower(on[1]) != "yes" || server == nil {
-		return ""
-	}
-	port := ""
-	if m := reMacPort.FindStringSubmatch(r.Stdout); m != nil {
-		port = m[1]
-	}
-	return hostPort(server[1], port)
-}
-
-// macManual: the web proxies of the first network service that has one; they sit beside the
-// automatic proxy setting of the same service.
+// macManual: the proxies macOS uses now, those of the network service in use (scutil --proxy,
+// one fast call). Our automatic proxy setting is among them; it is not a server.
 func (s *System) macManual() *pac.Upstream {
-	names, err := s.services()
-	if err != nil {
+	r, err := s.read("scutil", "--proxy")
+	if err != nil || r.Code != 0 {
 		return nil
 	}
-	for _, name := range names {
-		up := upstream(proxyTo(s.macProxy("-getwebproxy", name)), proxyTo(s.macProxy("-getsecurewebproxy", name)),
-			socksTo(s.macProxy("-getsocksfirewallproxy", name)), nil)
-		if up == nil {
+	keys, exceptions := scutilProxy(r.Stdout)
+	server := func(kind string) string {
+		if keys[kind+"Enable"] != "1" {
+			return ""
+		}
+		return hostPort(keys[kind+"Proxy"], keys[kind+"Port"])
+	}
+	up := upstream(proxyTo(server("HTTP")), proxyTo(server("HTTPS")), socksTo(server("SOCKS")), exceptions)
+	if up != nil && keys["ExcludeSimpleHostnames"] == "1" {
+		up.Bypass = append(up.Bypass, "<local>")
+	}
+	return up
+}
+
+// scutilProxy reads the top level of scutil --proxy's dictionary: its keys and ExceptionsList.
+// The copies per interface under __SCOPED__ are left out.
+func scutilProxy(text string) (map[string]string, []string) {
+	keys := map[string]string{}
+	var exceptions []string
+	depth, inList := 0, false
+	for _, line := range splitLines(text) {
+		line = strings.TrimSpace(line)
+		if line == "}" {
+			depth--
+			if depth <= 1 {
+				inList = false
+			}
 			continue
 		}
-		// One domain per line, else a sentence ("There aren't any bypass domains set on Wi-Fi.").
-		if r, err := s.read("networksetup", "-getproxybypassdomains", name); err == nil && r.Code == 0 {
-			for _, line := range splitLines(r.Stdout) {
-				if line = strings.TrimSpace(line); line != "" && !strings.Contains(line, " ") {
-					up.Bypass = append(up.Bypass, line)
-				}
-			}
+		key, value, _ := strings.Cut(line, " : ")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		opens := strings.HasSuffix(line, "{")
+		switch {
+		case depth == 1 && opens:
+			inList = key == "ExceptionsList"
+		case depth == 1:
+			keys[key] = value
+		case depth == 2 && inList && value != "":
+			exceptions = append(exceptions, value)
 		}
-		return up
+		if opens {
+			depth++
+		}
 	}
-	return nil
+	return keys, exceptions
 }
 
 // loadBackup is the snapshot in the backup file, nil when there is none.
