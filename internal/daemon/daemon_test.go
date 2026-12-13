@@ -1036,6 +1036,47 @@ func TestKeyringLocked(t *testing.T) {
 	}
 }
 
+// TD-4: a keyring unlocked after the wait ran out: the next page load reads it once more,
+// instead of every page failing until Try again.
+func TestKeyringUnlockedLateIsReadAtTheNextPageLoad(t *testing.T) {
+	h := newHarness(t)
+	h.mu.Lock()
+	h.passwordErr = &credentials.LockedError{Msg: "x"}
+	h.mu.Unlock()
+	var reads atomic.Int64
+	d := h.start(func(o *Options) {
+		o.PasswordGetter = func(context.Context) ([]byte, error) {
+			reads.Add(1)
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.password, h.passwordErr
+		}
+	})
+	readEOF(t, h.client(), 5*time.Second)
+	waitState(t, d, Keyring)
+	h.mu.Lock()
+	h.passwordErr = nil // unlocked now
+	h.mu.Unlock()
+	echo(t, h.client(), "x")
+	waitState(t, d, Connected)
+	// Locked twice in a row: it waits for Try again, not one prompt per page load.
+	d.RequestDisconnect()
+	waitState(t, d, Idle)
+	h.mu.Lock()
+	h.passwordErr = &credentials.LockedError{Msg: "x"}
+	h.mu.Unlock()
+	readEOF(t, h.client(), 5*time.Second)
+	waitState(t, d, Keyring)
+	readEOF(t, h.client(), 5*time.Second)
+	waitState(t, d, Keyring)
+	n := reads.Load()
+	readEOF(t, h.client(), 5*time.Second)
+	time.Sleep(300 * time.Millisecond)
+	if got := reads.Load(); got != n {
+		t.Fatalf("the keyring was asked %d more times", got-n)
+	}
+}
+
 // No password store at all (Linux without the Secret Service): its own message, which says
 // what to install; signing out, as for a locked keyring, would not help.
 func TestNoPasswordStore(t *testing.T) {

@@ -217,6 +217,7 @@ type Daemon struct {
 	signedIn      [2]int // secretsGen+1 and accountGen+1 of the last sign-in that went through
 	explicit      bool
 	explicitWall  float64 // wall clock of the last Connect click
+	lockedAgain   bool    // a page load read the keyring again after it was locked
 	demandUntil   float64
 	lastActivity  float64
 	activityWall  float64 // wall clock of the last use: before or after a sleep
@@ -1742,7 +1743,7 @@ func (d *Daemon) acquire(ctx context.Context) (int, bool) {
 		d.mu.Unlock()
 		return 0, false
 	}
-	deadline := d.mono() + d.cfg.ClientWait
+	deadline, asked := d.mono()+d.cfg.ClientWait, d.wall()
 	woke := false
 	for {
 		state := d.state
@@ -1750,6 +1751,13 @@ func (d *Daemon) acquire(ctx context.Context) (int, bool) {
 			port := d.tun.Port()
 			d.mu.Unlock()
 			return port, true
+		}
+		if state == Keyring && d.message == messages.KeyringLocked && !d.lockedAgain && d.since < asked {
+			// Unlocked after the wait ran out (a slow password at the prompt): the next page load
+			// reads it once more. Locked again, it waits for Try again.
+			d.lockedAgain = true
+			d.set(Idle, messages.NotConnected)
+			continue
 		}
 		if state.final() {
 			d.mu.Unlock()
@@ -1873,6 +1881,7 @@ func (d *Daemon) requestConnectLocked() {
 		return
 	}
 	d.explicit, d.explicitWall = true, d.wall()
+	d.lockedAgain = false
 	d.forgetRefusal() // tried again on purpose
 	d.failures, d.totpRetried = 0, false
 	if d.state.final() || d.state.retry() {
@@ -2309,6 +2318,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		}
 
 		d.failures, d.totpRetried, d.signedIn = 0, false, [2]int{generation + 1, account + 1}
+		d.lockedAgain = false
 		_ = os.WriteFile(filepath.Join(d.opts.TokenDir, signedInName), []byte(d.cfg.User+"\n"+d.cfg.Host), 0o600)
 		d.forgetRefusal()
 		d.logf(slog.LevelInfo, "Tunnel ready after %.1f s", elapsed(tun.StartedAt(), tun.ReadyAt()))
