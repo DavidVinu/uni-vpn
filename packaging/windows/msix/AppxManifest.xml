@@ -36,7 +36,7 @@
       <uap:VisualElements DisplayName="Uni VPN" Description="Uni VPN" BackgroundColor="transparent" AppListEntry="none"
                           Square150x150Logo="assets\Square150x150Logo.png" Square44x44Logo="assets\Square44x44Logo.png" />
       <Extensions>
-        <desktop:Extension Category="windows.startupTask" Executable="desktop\Uni VPN.exe" EntryPoint="Windows.FullTrustApplication">
+        <desktop:Extension Category="windows.startupTask" Executable="desktop\Uni VPN.exe" EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--hidden">
           <desktop:StartupTask TaskId="UniVPN" Enabled="true" DisplayName="Uni VPN" />
         </desktop:Extension>
       </Extensions>
