@@ -8,6 +8,7 @@ package octunnel
 #cgo windows LDFLAGS: -lws2_32
 #cgo ios LDFLAGS: -framework Security -framework CoreFoundation
 #cgo ios CFLAGS: -DUNI_VPN_SET_LOGIN
+#cgo windows CFLAGS: -DUNI_VPN_SET_LOGIN
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +52,9 @@ var testTrust int
 
 // lastTrustHost is the name the last stand-in check was asked about.
 func lastTrustHost() string { return C.GoString(C.uni_vpn_last_trust_host()) }
+
+// setsLogin tells whether the library was built with uni_vpn_set_login.
+func setsLogin() bool { return C.uni_vpn_sets_login() != 0 }
 
 func newSession(o Options) *Session {
 	s := &Session{timeout: o.ReconnectTimeout, cmdFD: -1}

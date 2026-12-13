@@ -221,3 +221,64 @@ func TestPushIsNeverSentAsThePassword(t *testing.T) {
 		}
 	}
 }
+
+// Stanford's default group signs in on a web page; the profile's group has a password form.
+// Like the program's --authgroup and --no-external-auth, the first request names the group and
+// offers no web sign-in, so the gateway answers with the group's form. Only a library with
+// uni_vpn_set_login (Windows, iOS) can do that.
+func TestAuthGroupInTheFirstRequest(t *testing.T) {
+	if !setsLogin() {
+		t.Skip("libopenconnect without uni_vpn_set_login")
+	}
+	sso, err := os.ReadFile("testdata/stanford-sso.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := os.ReadFile("testdata/stanford-full.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(data))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/xml")
+		// The real gateway's answers: the default group's web sign-in unless the request
+		// names Stanford-Full, which also ends every password with "Login failed.".
+		switch {
+		case !strings.Contains(string(data), "Stanford-Full"):
+			_, _ = w.Write(sso)
+		case strings.Contains(string(data), `type="init"`):
+			_, _ = w.Write(full)
+		default:
+			_, _ = w.Write([]byte(strings.Replace(string(full), "</message>",
+				`</message><error id="88" param1="" param2="">Login failed.</error>`, 1)))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	old := testTrust
+	testTrust = trustAccept
+	t.Cleanup(func() { testTrust = old })
+	var lines []string
+	_, err = Connect(Options{Host: strings.TrimPrefix(srv.URL, "https://"), UserAgent: "AnyConnect Windows 5.1.2.42",
+		User: "u", Password: []byte("pw"), AuthGroup: "Stanford-Full", NoExternalAuth: true, OS: "win",
+		Line: func(l string) { lines = append(lines, l) }})
+	var exit *ExitError
+	if !errors.As(err, &exit) || exit.Code != 1 {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) == 0 || !strings.Contains(bodies[0], "<group-select>Stanford-Full</group-select>") ||
+		strings.Contains(bodies[0], "single-sign-on") {
+		t.Fatalf("%q", bodies)
+	}
+	all := strings.Join(lines, "\n")
+	if strings.Contains(all, "SSO") || !strings.Contains(all, "Please enter your username and password.") ||
+		!strings.Contains(strings.Join(bodies, "\n"), "<password>pw</password>") {
+		t.Fatalf("%q\n%q", lines, bodies)
+	}
+}
