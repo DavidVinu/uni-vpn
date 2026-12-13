@@ -2345,3 +2345,47 @@ across the repository. **No Critical.** One High, six Medium, five of them in ro
   after a wake when browser connections were waiting with the tunnel down.
 - The release manifest is trusted over HTTPS only (by design); the Mac guard's log follows
   symlinks (an admin account's program could only truncate a file).
+
+## December burn-down, round 4
+
+Scope: the branch after round 3 (48a5a01), five reviewers: round 3's fixes; the rollback with
+fresh eyes (real binaries, update from main to this version and on to a crashing one); Windows
+privilege boundaries of the setup version; the core's daily flows; everything outside the core
+plus the branch's live CI runs. **No Critical.** Two High, both in CI (no release would have
+gone out), two Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| TE-1 | CI: a new Windows test kept crash.log open (debug.SetCrashOutput), so `go (windows-latest)` failed and no release would publish | High | fixed: the tests stop recording crashes; production also closes the file once the trial ends |
+| TE-2 | CI: the Intel Mac runtime build hit its 30-minute limit (Homebrew has no Intel bottles), so no release would publish | High | fixed by PR #92 (merged into this branch) |
+| TA-1 | Manual proxy: a host typed with a scheme (`http://proxy.corp`) or its port was dropped, so other sites went direct on networks that need the proxy (regression of round 3's IPv6 change) | Medium | fixed: scheme and port are taken apart before an IPv6 check |
+| TD-1 | A Connect click that never finished (lid closed during the push, or clicked while offline) signed in again at every wake | Medium | fixed: a click from before the sleep ends at the wake; a click's retries end with the back-off |
+
+### Fixed with this round (Low)
+
+- A refused password is no longer tried again by every new core (kept until a new password, a
+  connect or Try again).
+- Installs set up for FAU or TU Dresden (removed 2026-10-19) load as "other" with their old
+  gateway instead of "settings broken".
+- A Linux keyring unlocked after the 20 s wait is read again at the next page load.
+- Rollback: a stale pending update of another Windows account no longer downgrades the shared
+  install; only the account that got ready ends the trial on it; the restart after going back
+  does not depend on the log opening.
+- Windows: virtual service accounts in session 0 count as services; the tray hands its page only
+  to a pipe of this account's own process.
+- Manual proxy: 0.0.0.0, `[::]` and ip6-localhost on our ports count as loops.
+- Site: 32-bit x86 Linux gets the full list instead of the 64-bit packages.
+
+### Left as they are (Low), round 4
+
+- Rollback design limits: a hang, a crash later than a minute after ready, an exit or kill
+  after ready, a crash before the trial point, or a bug in the new version's own rollback code
+  do not go back; crash times compare whole seconds of two clocks (NFS homes).
+- Windows setup version: the elevated side writes fixed names in the user's logs folder
+  (junctions; known class); another account can squat the tray's pipe name, so a click on the
+  Start menu entry does nothing; the inner SOCKS server has no owner check (exists only while
+  connected, cannot start a sign-in; same as SR-6); the Wintun adapter name is shared by all
+  accounts (only with changed ports).
+- A declined Duo push is not kept across a restart; a password changed outside the app shows
+  "refused" until Try again.
+- CI does not cancel superseded push runs of a pull request's branch.
