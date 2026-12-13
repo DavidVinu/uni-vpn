@@ -2403,3 +2403,26 @@ func TestPackageRuleGoesOnOnceTheStatusPortIsFree(t *testing.T) {
 		t.Fatal(d.HTTP() != nil, h.reinstated.Load())
 	}
 }
+
+// The user's own proxy server carries everything the rule does not send through Uni VPN, also
+// while another program holds the SOCKS port.
+func TestPACPassesEverythingElseToTheManualProxy(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.DefaultDomains = []string{"intranet.example.edu"}
+	up := &pac.Upstream{HTTP: "PROXY proxy.corp:8080", HTTPS: "PROXY proxy.corp:8080"}
+	d := h.start(func(o *Options) { o.ManualProxy = func() *pac.Upstream { return up } })
+	want := pac.BuildPACVia([]string{"intranet.example.edu"}, []string{"mfa.uni-heidelberg.de"}, h.cfg.SocksPort, up)
+	if p, _ := d.PAC(); p != want {
+		t.Fatal(p)
+	}
+	d.mu.Lock()
+	d.socksTaken = true
+	d.mu.Unlock()
+	if p, _ := d.PAC(); p != pac.BuildPACVia(nil, nil, h.cfg.SocksPort, up) {
+		t.Fatal(p)
+	}
+	up = nil
+	if p, _ := d.PAC(); p != pac.Direct {
+		t.Fatal(p)
+	}
+}

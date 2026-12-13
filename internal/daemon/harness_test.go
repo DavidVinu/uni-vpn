@@ -23,6 +23,7 @@ import (
 
 	"github.com/DavidVinu/uni-vpn/internal/config"
 	"github.com/DavidVinu/uni-vpn/internal/messages"
+	"github.com/DavidVinu/uni-vpn/internal/pac"
 	"github.com/DavidVinu/uni-vpn/internal/tunnel"
 	"github.com/DavidVinu/uni-vpn/internal/tunnel/fakeoc"
 )
@@ -196,6 +197,7 @@ func (h *harness) start(edit func(*Options), before ...func(*Daemon)) *Daemon {
 		ProxyCover:          func(int) { h.covered.Add(1) },
 		ProxyWithdraw:       func(int) bool { h.withdrawn.Add(1); return true },
 		ProxyInstall:        func(int) { h.reinstated.Add(1) },
+		ManualProxy:         func() *pac.Upstream { return nil },
 		OtherAccountListens: func(int) bool { return h.otherListens.Load() },
 		Knock:               func(int) { h.knocked.Add(1) },
 		RepairStart:         func() (Process, error) { panic("no repair in tests") },

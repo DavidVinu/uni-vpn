@@ -143,6 +143,9 @@ type Options struct {
 	// (sysproxy.Withdraw); ProxyInstall puts it back (sysproxy.Install).
 	ProxyWithdraw func(httpPort int) bool
 	ProxyInstall  func(httpPort int)
+	// ManualProxy is the proxy server the user set by hand, which the rule passes everything
+	// else to (sysproxy.ManualProxy); nil for none.
+	ManualProxy func() *pac.Upstream
 	// OtherAccountListens: a program of another account of this computer accepts on
 	// 127.0.0.1:port (sockowner.OtherAccountListens).
 	OtherAccountListens func(port int) bool
@@ -376,6 +379,12 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 		}
 		if platform.IsAndroid || platform.IsIOS {
 			opts.ProxyInstall = func(int) {}
+		}
+	}
+	if opts.ManualProxy == nil {
+		opts.ManualProxy = sysproxy.ManualProxy
+		if platform.IsAndroid || platform.IsIOS {
+			opts.ManualProxy = func() *pac.Upstream { return nil }
 		}
 	}
 	if opts.OtherAccountListens == nil {
@@ -1009,7 +1018,7 @@ func (d *Daemon) completeSetup(user, password, token, university string, overrid
 		}
 	}
 	d.mu.Lock()
-	before, _ := d.ruleLocked()
+	before, _ := d.ruleLocked(nil)
 	config.CopyProfile(d.cfg, &profile)
 	port := d.cfg.HTTPPort
 	d.switching = false
@@ -1022,7 +1031,7 @@ func (d *Daemon) completeSetup(user, password, token, university string, overrid
 	d.needsSetup = false
 	d.configError = ""
 	// Another university's websites (no list of the user's own), or its portal: a new rule.
-	after, _ := d.ruleLocked()
+	after, _ := d.ruleLocked(nil)
 	newRule := before != after
 	if once {
 		d.startEnrollLocked(code, profile.MFAPortalURL)
@@ -1097,11 +1106,13 @@ func (d *Daemon) secretsChanged() {
 	d.mu.Unlock()
 }
 
-// PAC is the proxy rule for the browsers.
+// PAC is the proxy rule for the browsers. It reads the user's own proxy server before taking
+// the lock: that can run a program.
 func (d *Daemon) PAC() (string, error) {
+	up := d.opts.ManualProxy()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.ruleLocked()
+	return d.ruleLocked(up)
 }
 
 // vpnOnlyPortals: universities whose MFA portal opens only on the university network or over
@@ -1113,7 +1124,8 @@ var vpnOnlyPortals = map[string]bool{"heidelberg": true, "w-hs": true}
 
 // ruleLocked is the proxy rule. The portal comes first, also when the list covers it
 // (uni-heidelberg.de, the help's example): only it goes directly when Uni VPN refuses.
-func (d *Daemon) ruleLocked() (string, error) {
+// Everything else goes via up, the user's own proxy server, when not nil.
+func (d *Daemon) ruleLocked(up *pac.Upstream) (string, error) {
 	domains, err := pac.ReadDomains(d.opts.DomainsPath, d.cfg.DefaultDomains)
 	if err != nil {
 		return "", err
@@ -1123,9 +1135,12 @@ func (d *Daemon) ruleLocked() (string, error) {
 		portal = []string{host}
 	}
 	if d.socksTaken {
+		if up != nil {
+			return pac.BuildPACVia(nil, nil, d.cfg.SocksPort, up), nil
+		}
 		return pac.Direct, nil
 	}
-	return pac.BuildPACOrDirect(domains, portal, d.cfg.SocksPort), nil
+	return pac.BuildPACVia(domains, portal, d.cfg.SocksPort, up), nil
 }
 
 // directHosts: what a browser still reaches when Uni VPN refuses, as the rule's "; DIRECT"

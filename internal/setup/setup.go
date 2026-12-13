@@ -803,11 +803,14 @@ func (s *Setup) setup(a Args, created func(string)) (int, error) {
 			s.printf(manualProxyFailed, pac)
 		case "replaced":
 			s.say("Proxy rule registered with the system; an existing proxy setting was replaced (backed up, uninstall restores it)")
+		case "manual":
+			s.say("Proxy rule registered with the system; your proxy server still carries all other websites")
 		default:
 			s.say("Proxy rule registered with the system (Chrome, Edge and Firefox read it on their own)")
 		}
-		signOut = (result == "ok" || result == "replaced") && s.sessionOnly(cfg.HTTPPort)
-		if (result == "ok" || result == "replaced" || result == "held") && !s.macOS() && !s.windows() && sysproxy.NamesDesktop(s.Getenv) {
+		registered := result == "ok" || result == "replaced" || result == "manual"
+		signOut = registered && s.sessionOnly(cfg.HTTPPort)
+		if (registered || result == "held") && !s.macOS() && !s.windows() && sysproxy.NamesDesktop(s.Getenv) {
 			s.recordRuleAtStart(!sysproxy.ChromeReadsSettings(s.Getenv))
 		}
 	}

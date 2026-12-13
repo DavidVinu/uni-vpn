@@ -282,8 +282,21 @@ func TestLinuxInstallKeepsExistingBackupWhenRerun(t *testing.T) {
 
 func TestLinuxInstallReportsForeignProxy(t *testing.T) {
 	backup := tempBackup(t, "proxy-backup.json")
-	r := &runner{answers: gsettings("manual", "")}
+	r := &runner{answers: gsettings("auto", "http://corp/wpad.dat")}
 	if got, _ := gnome(r.run).Install(1081, backup); got != "replaced" {
+		t.Fatal(got)
+	}
+	if got := readBackup(t, backup); got != `{"mode": "auto", "url": "http://corp/wpad.dat"}` {
+		t.Fatal(got)
+	}
+}
+
+// A manual proxy is not replaced: our rule passes everything else to it, and the backup knows
+// it was in use.
+func TestLinuxInstallReportsManualProxy(t *testing.T) {
+	backup := tempBackup(t, "proxy-backup.json")
+	r := &runner{answers: gsettings("manual", "")}
+	if got, _ := gnome(r.run).Install(1081, backup); got != "manual" {
 		t.Fatal(got)
 	}
 	if got := readBackup(t, backup); got != `{"mode": "manual", "url": ""}` {

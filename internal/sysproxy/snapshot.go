@@ -24,7 +24,11 @@ type Snapshot struct {
 
 type GNOME struct{ Mode, URL string }
 type KDE struct{ Type, URL string }
-type Windows struct{ URL string }
+type Windows struct {
+	URL string
+	// Manual is ProxyServer while it is on; not in the backup, which keeps only what we set.
+	Manual string
+}
 
 // Mac keeps the services in the order networksetup lists them.
 type Mac struct{ Services []Service }
