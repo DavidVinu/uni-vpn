@@ -66,7 +66,11 @@ final class AppModel {
 
     init() {
         // The Control Center button turns the VPN on from this process too.
-        SetVPN.beforeStart = { await CoreHost.shared.stop() }
+        // Like turnOn: the lock is the extension's until the status moves on.
+        SetVPN.beforeStart = { [weak self] in
+            self?.handOverUntil = Self.uptime + 15
+            await CoreHost.shared.stop()
+        }
         vpn.onStatus = { [weak self] status in
             guard let self else { return }
             Task { await self.vpnChanged(status) }
