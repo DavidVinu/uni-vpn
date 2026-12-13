@@ -762,8 +762,9 @@ func (d *Daemon) Status() (pyjson.Object, error) {
 }
 
 // actionLocked is the fix the app offers for the current message, "" if there is none.
+// The Windows package has no installer to run again: no Repair there.
 func (d *Daemon) actionLocked() string {
-	if d.repairingLocked() {
+	if d.repairingLocked() || (platform.Packaged && d.message.Action == "repair") {
 		return ""
 	}
 	return d.message.Action

@@ -1616,6 +1616,20 @@ func TestRepairRunsTheInstallerAndReportsAFailure(t *testing.T) {
 	}
 }
 
+func TestPackageOffersNoRepair(t *testing.T) {
+	platform.Packaged = true
+	t.Cleanup(func() { platform.Packaged = false })
+	d := newHarness(t).start(nil)
+	d.forceSet(Error, messages.StartFailed)
+	if statusValue(t, d, "message_id") != "start_failed" || statusValue(t, d, "action") != nil {
+		t.Fatal(statusValue(t, d, "action"))
+	}
+	d.forceSet(Error, messages.PasswordMissing)
+	if statusValue(t, d, "action") != "password" {
+		t.Fatal(statusValue(t, d, "action"))
+	}
+}
+
 func TestRepairWithAMissingProgramSaysToDownloadAgain(t *testing.T) {
 	// Setup cannot bring back openconnect: no Repair button that would only fail again.
 	h := newHarness(t)
