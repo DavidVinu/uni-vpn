@@ -182,7 +182,10 @@ func (up *Upstream) WithoutLoops(ports ...int) *Upstream {
 			}
 			n, _ := strconv.Atoi(port)
 			ip := net.ParseIP(host)
-			if slices.Contains(ports, n) && (strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())) {
+			name := strings.ToLower(strings.TrimSuffix(host, "."))
+			local := slices.Contains([]string{"localhost", "ip6-localhost", "ip6-loopback"}, name) ||
+				(ip != nil && (ip.IsLoopback() || ip.IsUnspecified()))
+			if slices.Contains(ports, n) && local {
 				return true
 			}
 		}
