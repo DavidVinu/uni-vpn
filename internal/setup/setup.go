@@ -1090,8 +1090,9 @@ func (s *Setup) Uninstall(a Args) (int, error) {
 		}
 		os.RemoveAll(app)
 		// An update that waited for the VPN to go idle: with the service gone nothing installs it.
+		// And the copy of the version before the last update.
 		staged, _ := filepath.Glob(filepath.Join(filepath.Dir(app), updater.StagePrefix+"*"))
-		for _, folder := range staged {
+		for _, folder := range append(staged, filepath.Join(filepath.Dir(app), updater.PreviousDir)) {
 			if st, err := os.Lstat(folder); err == nil && st.IsDir() {
 				os.RemoveAll(folder)
 			}

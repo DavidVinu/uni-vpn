@@ -1073,8 +1073,13 @@ func TestUninstallRemovesAWaitingUpdate(t *testing.T) {
 	staged := filepath.Join(filepath.Dir(app), updater.StagePrefix+"123")
 	os.MkdirAll(filepath.Join(staged, "bin"), 0o755)
 	os.WriteFile(filepath.Join(staged, "bin", "uni-vpn-core"), []byte(""), 0o755)
+	previous := filepath.Join(filepath.Dir(app), updater.PreviousDir)
+	os.MkdirAll(filepath.Join(previous, "files"), 0o755)
 	if code := h.uninstall(Args{}); code != 0 {
 		t.Fatal(code, h.out.String())
+	}
+	if _, err := os.Stat(previous); err == nil {
+		t.Fatal("the copy of the previous version is left behind")
 	}
 	if _, err := os.Stat(staged); err == nil {
 		t.Fatal("the waiting update is left behind")

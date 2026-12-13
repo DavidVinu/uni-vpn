@@ -301,3 +301,23 @@ func TestReadyFileStaysWithTheNextCore(t *testing.T) {
 		t.Fatal("ready file left behind", err)
 	}
 }
+
+// A version that went back in the trial count (before config.toml and the ports) ends at once
+// for a restart, with a line in the log, and frees the lock for the previous one.
+func TestGoingBackInTheTrialRestarts(t *testing.T) {
+	home(t)
+	calls := 0
+	err := Run(context.Background(), Options{Trial: func() (string, bool) {
+		calls++
+		return "Version x did not start, back to the previous one", true
+	}})
+	if !errors.Is(err, ErrRestart) || calls != 1 {
+		t.Fatal(err, calls)
+	}
+	data, _ := os.ReadFile(filepath.Join(os.Getenv("XDG_STATE_HOME"), "uni-vpn", "daemon.log"))
+	if !strings.Contains(string(data), "did not start, back to the previous one") {
+		t.Fatalf("log: %q", data)
+	}
+	c := start(t, Options{Trial: func() (string, bool) { return "", false }})
+	c.stop(t)
+}

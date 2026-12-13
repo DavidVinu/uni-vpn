@@ -46,6 +46,11 @@ type Options struct {
 	// Extend fills in daemon options of the caller (updater, app window) right before the
 	// daemon is made.
 	Extend func(log *slog.Logger, o *daemon.Options)
+	// Trial runs right after the lock is taken, before the log, config.toml or anything else
+	// that a new version could fail at: the updater's count of its starts
+	// (updater.StartTrial). note goes to the log; back means the previous version is in
+	// place again and Run ends with ErrRestart.
+	Trial func() (note string, back bool)
 	// Started runs once the daemon serves its ports.
 	Started func()
 	// Release, when set, receives a function that stops the daemon and frees the lock and
@@ -82,6 +87,10 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer lockFile.Close()
+	note, back := "", false
+	if o.Trial != nil {
+		note, back = o.Trial()
+	}
 	log, tail, err := logsetup.Setup(platform.LogFile(), slog.LevelInfo)
 	if err != nil {
 		return err
@@ -90,6 +99,14 @@ func Run(ctx context.Context, o Options) error {
 		if h, ok := log.Handler().(interface{ Close() error }); ok {
 			h.Close()
 		}
+	}
+	if note != "" {
+		log.Warn(note)
+	}
+	if back {
+		lockFile.Close()
+		closeLog()
+		return ErrRestart
 	}
 	cfgPath := o.ConfigArg
 	if cfgPath == "" {

@@ -184,7 +184,7 @@ func TestUpdateInstallsTheNewCoreAndKeepsEverythingElse(t *testing.T) {
 	if read(t, filepath.Join(f.root, "bin", "uni-vpn-core")) != "old core" {
 		t.Fatal("check must not install")
 	}
-	if len(f.ran) != 1 || f.ran[0] != "new core --version" {
+	if len(f.ran) != 1 || f.ran[0] != "new core --version --selftest" {
 		t.Fatal(f.ran)
 	}
 	staged := f.leftovers()
@@ -673,7 +673,7 @@ func TestANewerPackageIsInstalled(t *testing.T) {
 		t.Fatal("must not install yet")
 	}
 	// The package's program says its version, the copy of it must start.
-	if len(f.ran) != 2 || f.ran[0] != "new core --version" || f.ran[1] != "new core --version" {
+	if len(f.ran) != 2 || f.ran[0] != "new core --version" || f.ran[1] != "new core --version --selftest" {
 		t.Fatal(f.ran)
 	}
 	if got, err := f.u.Apply(); err != nil || got != commitB {
