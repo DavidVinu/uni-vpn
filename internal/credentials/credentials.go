@@ -174,6 +174,9 @@ func (k *Keyring) cred() CredStore {
 	if k.phone() {
 		return AndroidStore()
 	}
+	if platform.Packaged && k.GOOS == "" {
+		return packaged()
+	}
 	return nativeCred{}
 }
 

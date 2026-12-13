@@ -123,7 +123,9 @@ Geheimnis kurz in eine Datei, die nur Ihr Benutzerkonto lesen kann, und
 löscht sie gleich danach. Auf Android: verschlüsselt in einer Datei der
 App, deren Schlüssel der Android-Schlüsselspeicher (Keystore) verwahrt.
 Sicherungen und der Umzug auf ein neues Handy nehmen die Daten der App
-nicht mit.</li>
+nicht mit. Die Windows-App aus dem Microsoft Store legt sie ebenso in
+einer Datei der App ab, versiegelt für Ihr Windows-Konto; beim
+Entfernen der App wird sie gelöscht.</li>
 <li><strong>Benutzername, Universität und Einstellungen</strong> (zum
 Beispiel die eingetragenen Websites): in Einstellungsdateien
 (config.toml, domains.txt) in Ihrem Benutzerordner.</li>
@@ -321,7 +323,10 @@ keyring (Linux), the macOS keychain or the Windows Credential Manager.
 When connecting, the app briefly puts the secret into a file only your
 user account can read and deletes it right afterwards. On Android:
 encrypted in a file of the app, whose key the Android Keystore holds.
-Backups and moving to a new phone leave the app's data out.</li>
+Backups and moving to a new phone leave the app's data out. The
+Windows app from the Microsoft Store keeps them in the same way in a
+file of the app, sealed for your Windows account; removing the app
+deletes it.</li>
 <li><strong>User name, university and settings</strong> (for example the
 listed websites): in settings files (config.toml, domains.txt) in your
 user folder.</li>
