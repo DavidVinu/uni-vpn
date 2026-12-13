@@ -214,6 +214,7 @@ type Daemon struct {
 	explicit      bool
 	demandUntil   float64
 	lastActivity  float64
+	activityWall  float64 // wall clock of the last use: before or after a sleep
 	connectCount  int
 	lastOTPStep   int64
 	hasOTPStep    bool
@@ -633,7 +634,7 @@ func (d *Daemon) noteActivity() {
 
 func (d *Daemon) noteActivityLocked() {
 	now := d.mono()
-	d.lastActivity = now
+	d.lastActivity, d.activityWall = now, d.wall()
 	d.demandUntil = math.Max(d.demandUntil, now+d.cfg.DemandWindow)
 }
 
@@ -2426,6 +2427,11 @@ func (d *Daemon) ticker() {
 		if jump > 30 {
 			d.logf(slog.LevelInfo, "Resume detected (clock jumped by %.0f s)", jump)
 			d.offlineRun = 0
+			// On macOS and Linux the demand window does not count the sleep: use from before it
+			// would sign in again with nobody asking. Use since the wake still counts.
+			if d.activityWall <= wall-jump {
+				d.demandUntil = 0
+			}
 			if tun := d.tun; tun != nil {
 				// Stop cleanly instead of SIGUSR2: the state machine then goes through
 				// disconnecting -> idle and reconnects if there is demand.

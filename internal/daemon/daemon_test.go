@@ -1968,13 +1968,70 @@ func TestResumeTriggersReconnect(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "Resume detected, reconnecting the tunnel") {
 		t.Fatal(h.logs.String())
 	}
-	// The old tunnel is gone, the browser connection was closed ...
+	// The old tunnel is gone and the browser connection was closed. The use before the sleep
+	// does not sign in again ...
 	readEOF(t, c, 3*time.Second)
-	// ... and since there was still demand, a new tunnel is up.
+	waitState(t, d, Idle)
+	time.Sleep(300 * time.Millisecond)
+	if len(h.pwLines()) != 1 {
+		t.Fatal(h.pwLines())
+	}
+	// ... the browser asking again after the wake does.
+	echo(t, h.client(), "y")
 	waitState(t, d, Connected)
 	if len(h.pwLines()) != 2 {
 		t.Fatal(h.pwLines())
 	}
+}
+
+// RA-1: the demand window left over from before a sleep signs in again on each wake (a Mac's
+// dark wakes every hour), and each sign-in renewed it for the next wake.
+func TestResumeWithoutUseDoesNotSignInAgain(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.DemandWindow, h.cfg.IdleMinutes = 60, 15
+	d := h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	waitState(t, d, Connected)
+	if !waitFor(time.Second, func() bool { return d.forwarder.Active() == 0 }) {
+		t.Fatal("active", d.forwarder.Active())
+	}
+	for i := 1; i <= 3; i++ {
+		h.wallOffset.Add(3600) // an hour asleep
+		if !waitFor(3*time.Second, func() bool { return strings.Count(h.logs.String(), "Resume detected (") == i }) {
+			t.Fatalf("resume %d not seen", i)
+		}
+		waitState(t, d, Idle)
+		time.Sleep(300 * time.Millisecond)
+		if n := len(h.pwLines()); n != 1 {
+			t.Fatalf("resume %d: %d sign-ins", i, n)
+		}
+	}
+}
+
+// A browser that asks right after the wake, before the core notices the sleep, keeps its
+// demand: the tunnel comes back without another request.
+func TestResumeKeepsUseAfterTheWake(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.DemandWindow, h.cfg.IdleMinutes, h.cfg.Tick = 60, 15, 1
+	d := h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	waitState(t, d, Connected)
+	time.Sleep(1500 * time.Millisecond) // a tick after the use
+	h.wallOffset.Add(3600)
+	c = h.client()
+	echo(t, c, "y")
+	c.Close()
+	if !waitFor(3*time.Second, func() bool { return strings.Count(h.logs.String(), "Resume detected (") == 1 }) {
+		t.Fatal("resume not seen")
+	}
+	if !waitFor(5*time.Second, func() bool { return len(h.pwLines()) == 2 }) {
+		t.Fatal(h.pwLines())
+	}
+	waitState(t, d, Connected)
 }
 
 // --- Constants shared with the Python core --------------------------------------------
