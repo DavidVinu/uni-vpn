@@ -363,3 +363,26 @@ func TestReadersNeverSeeAHalfWrittenList(t *testing.T) {
 		t.Fatal(info.Mode(), err)
 	}
 }
+
+// SB-5: a manual proxy on Uni VPN's own ports would send everything in a loop.
+func TestUpstreamWithoutLoops(t *testing.T) {
+	var none *Upstream
+	if none.WithoutLoops(1080, 1081) != nil {
+		t.Fatal("nil")
+	}
+	for _, c := range []struct {
+		up, want *Upstream
+	}{
+		{&Upstream{HTTP: "PROXY 127.0.0.1:1081", HTTPS: "PROXY 127.0.0.1:1081"}, nil},
+		{&Upstream{HTTP: "SOCKS5 localhost:1080; SOCKS localhost:1080", HTTPS: "SOCKS5 localhost:1080; SOCKS localhost:1080"}, nil},
+		{&Upstream{HTTP: "PROXY [::1]:1081", HTTPS: "PROXY proxy.corp:1081", Bypass: []string{"*.corp"}},
+			&Upstream{HTTPS: "PROXY proxy.corp:1081", Bypass: []string{"*.corp"}}},
+		{&Upstream{HTTP: "SOCKS 127.0.0.1"}, nil},
+		{&Upstream{HTTP: "PROXY 127.0.0.1:7890", HTTPS: "PROXY 127.0.0.1:7890"},
+			&Upstream{HTTP: "PROXY 127.0.0.1:7890", HTTPS: "PROXY 127.0.0.1:7890"}},
+	} {
+		if got := c.up.WithoutLoops(1080, 1081); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%+v: %+v", c.up, got)
+		}
+	}
+}

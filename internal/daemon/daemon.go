@@ -1108,12 +1108,12 @@ func (d *Daemon) secretsChanged() {
 }
 
 // PAC is the proxy rule for the browsers. It reads the user's own proxy server before taking
-// the lock: that can run a program.
+// the lock: that can run a program. One on our own ports is none.
 func (d *Daemon) PAC() (string, error) {
 	up := d.opts.ManualProxy()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.ruleLocked(up)
+	return d.ruleLocked(up.WithoutLoops(d.cfg.SocksPort, d.cfg.HTTPPort))
 }
 
 // vpnOnlyPortals: universities whose MFA portal opens only on the university network or over

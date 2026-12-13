@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -157,6 +158,47 @@ type Upstream struct {
 	HTTP, HTTPS string
 	// Bypass goes directly: "<local>" (names without a dot) and hosts, "*" a wildcard.
 	Bypass []string
+}
+
+// WithoutLoops drops the answers that point at one of ports on this computer (Uni VPN's own:
+// set there by mistake, everything would go in a loop). nil when none is left.
+func (up *Upstream) WithoutLoops(ports ...int) *Upstream {
+	if up == nil {
+		return nil
+	}
+	loops := func(answer string) bool {
+		for _, part := range strings.Split(answer, ";") {
+			f := strings.Fields(part)
+			if len(f) != 2 {
+				continue
+			}
+			host, port, err := net.SplitHostPort(f[1])
+			if err != nil {
+				// No port: the default of the kind.
+				host, port = strings.Trim(f[1], "[]"), "80"
+				if strings.HasPrefix(strings.ToUpper(f[0]), "SOCKS") {
+					port = "1080"
+				}
+			}
+			n, _ := strconv.Atoi(port)
+			ip := net.ParseIP(host)
+			if slices.Contains(ports, n) && (strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())) {
+				return true
+			}
+		}
+		return false
+	}
+	c := *up
+	if loops(c.HTTP) {
+		c.HTTP = ""
+	}
+	if loops(c.HTTPS) {
+		c.HTTPS = ""
+	}
+	if c.HTTP == "" && c.HTTPS == "" {
+		return nil
+	}
+	return &c
 }
 
 // bypassRE: a bypass entry as a regular expression, "" for one that is no host pattern (an

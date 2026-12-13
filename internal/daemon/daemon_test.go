@@ -2404,6 +2404,20 @@ func TestPackageRuleGoesOnOnceTheStatusPortIsFree(t *testing.T) {
 	}
 }
 
+// SB-5: a manual proxy on our own ports is none: everything would go in a loop.
+func TestPACIgnoresAManualProxyOnOurOwnPorts(t *testing.T) {
+	h := newHarness(t)
+	up := &pac.Upstream{HTTP: "PROXY 127.0.0.1:" + strconv.Itoa(h.cfg.HTTPPort),
+		HTTPS: "SOCKS5 localhost:" + strconv.Itoa(h.cfg.SocksPort)}
+	d := h.start(func(o *Options) { o.ManualProxy = func() *pac.Upstream { return up } })
+	d.mu.Lock()
+	want, _ := d.ruleLocked(nil)
+	d.mu.Unlock()
+	if p, _ := d.PAC(); p != want {
+		t.Fatal(p)
+	}
+}
+
 // SB-1: in the Windows package a rule withdrawn for another account comes back as such (also
 // beside a manual proxy, which then is not the user's choice), at the late bind and at the next
 // start.
