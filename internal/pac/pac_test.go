@@ -378,6 +378,9 @@ func TestUpstreamWithoutLoops(t *testing.T) {
 		{&Upstream{HTTP: "PROXY [::1]:1081", HTTPS: "PROXY proxy.corp:1081", Bypass: []string{"*.corp"}},
 			&Upstream{HTTPS: "PROXY proxy.corp:1081", Bypass: []string{"*.corp"}}},
 		{&Upstream{HTTP: "SOCKS 127.0.0.1"}, nil},
+		// TA-L7: other names and addresses of this computer.
+		{&Upstream{HTTP: "PROXY 0.0.0.0:1081", HTTPS: "PROXY [::]:1081"}, nil},
+		{&Upstream{HTTP: "PROXY ip6-localhost:1081", HTTPS: "SOCKS5 ip6-loopback:1080"}, nil},
 		{&Upstream{HTTP: "PROXY 127.0.0.1:7890", HTTPS: "PROXY 127.0.0.1:7890"},
 			&Upstream{HTTP: "PROXY 127.0.0.1:7890", HTTPS: "PROXY 127.0.0.1:7890"}},
 	} {

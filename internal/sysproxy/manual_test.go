@@ -333,6 +333,15 @@ func TestIPv6Address(t *testing.T) {
 		{"::1", "0", "[::1]"},
 		{"proxy.corp", "8080", "proxy.corp:8080"},
 		{"fe80::1%en0", "3128", ""},
+		// TA-1: a host typed with a scheme or with its own port.
+		{"http://proxy.corp", "8080", "proxy.corp:8080"},
+		{"http://10.0.0.5/", "3128", "10.0.0.5:3128"},
+		{"proxy.corp:3128", "0", "proxy.corp:3128"},
+		{"10.0.0.5:3128", "0", "10.0.0.5:3128"},
+		{"[::1]:3128", "8080", "[::1]:3128"},
+		{"socks5://127.0.0.1", "uint32 7891", "127.0.0.1:7891"},
+		// TA-L8: an IPv6 address without brackets is a host only.
+		{"fd00::1:3128", "0", "[fd00::1:3128]"},
 	} {
 		if got := hostPort(c[0], c[1]); got != c[2] {
 			t.Errorf("%q %q: %q", c[0], c[1], got)
@@ -445,5 +454,23 @@ func TestKDEEnvProxy(t *testing.T) {
 	s.Run = r.run
 	if !s.withdraw(1081, backup) || !r.called("/usr/bin/kwriteconfig6", "--file", "kioslaverc", "--group", KDEGroup, "--key", "ProxyType", KDEEnv) {
 		t.Fatal(r.calls)
+	}
+}
+
+// TA-1: GNOME Settings accepts a host typed with its scheme, as Chrome does.
+func TestGNOMEHostWithScheme(t *testing.T) {
+	backup := tempBackup(t, "b.json")
+	r := &runner{answers: []answer{
+		{"gsettings get org.gnome.system.proxy mode", 0, "'manual'\n"},
+		{"gsettings get org.gnome.system.proxy.http host", 0, "'http://proxy.corp'\n"},
+		{"gsettings get org.gnome.system.proxy.http port", 0, "8080\n"},
+		{"gsettings get org.gnome.system.proxy.https host", 0, "'http://proxy.corp'\n"},
+		{"gsettings get org.gnome.system.proxy.https port", 0, "8080\n"},
+		{"gsettings get org.gnome.system.proxy.socks host", 0, "''\n"},
+		{"gsettings get org.gnome.system.proxy.socks port", 0, "0\n"},
+		{"gsettings get org.gnome.system.proxy ignore-hosts", 0, "['localhost']\n"},
+	}}
+	if got := gnome(r.run).Manual(backup); got == nil || got.HTTP != "PROXY proxy.corp:8080" {
+		t.Fatalf("%+v", got)
 	}
 }

@@ -286,6 +286,9 @@ func TestSessionZeroGoesByAccount(t *testing.T) {
 		{"LocalSystem", "S-1-5-18", nil, false, ErrServiceClient},
 		{"LocalService", "S-1-5-19", nil, false, ErrServiceClient},
 		{"NetworkService", "S-1-5-20", nil, false, ErrServiceClient},
+		{"Entra ID account", "S-1-12-1-11-22-33-44", nil, true, nil},
+		{"virtual service account", "S-1-5-80-1-2-3-4-5", nil, false, ErrServiceClient},
+		{"IIS app pool", "S-1-5-82-1-2-3-4-5", nil, false, ErrServiceClient},
 		{"account not named", "", errors.New("access denied"), false, ErrServiceClient},
 		{"empty answer", "", nil, false, ErrServiceClient},
 	} {

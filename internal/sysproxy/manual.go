@@ -68,7 +68,7 @@ func ManualProxy() *pac.Upstream {
 var reAddress = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$`)
 
 // address is "host:port" of a setting's value ("http://host:port/" too), "" when it is none.
-// An IPv6 address alone gets brackets.
+// An IPv6 address alone gets brackets; one with a port and no brackets is taken as the host.
 func address(value string) string {
 	value = strings.TrimSpace(value)
 	if _, rest, ok := strings.Cut(value, "://"); ok {
@@ -84,19 +84,27 @@ func address(value string) string {
 	return value
 }
 
-// hostPort joins a host and a port; port 0 or none leaves the browser's default.
+// hostPort joins a host and a port; port 0 or none leaves the browser's default. The host may
+// be typed with a scheme ("http://proxy.corp") or with its own port, as GNOME and macOS accept.
 func hostPort(host, port string) string {
 	if f := strings.Fields(port); len(f) > 0 {
 		port = f[len(f)-1] // gsettings may print the type first ("uint32 8080")
 	}
 	host = strings.TrimSpace(host)
-	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+	if _, rest, ok := strings.Cut(host, "://"); ok {
+		host = rest
+	}
+	host = strings.TrimSuffix(host, "/")
+	n, err := strconv.Atoi(port)
+	if err != nil || n <= 0 {
+		return address(host)
+	}
+	if ip := net.ParseIP(host); ip != nil && strings.Contains(host, ":") {
 		host = "[" + host + "]" // IPv6
+	} else if _, _, err := net.SplitHostPort(host); err == nil {
+		return address(host) // the host holds its own port
 	}
-	if n, err := strconv.Atoi(port); err == nil && n > 0 {
-		return address(host + ":" + strconv.Itoa(n))
-	}
-	return address(host)
+	return address(host + ":" + strconv.Itoa(n))
 }
 
 // upstream: a server per scheme; one missing goes via the SOCKS server where there is one.
@@ -307,6 +315,8 @@ func (s *System) envManual() *pac.Upstream {
 		vars := source()
 		get = func(name string) string { return vars[name] }
 	}
+	// Chrome reads these through base::Environment::GetVar, which falls back to the name in
+	// capitals when the lower case one is unset.
 	value := func(name string) string {
 		if v := strings.TrimSpace(get(name)); v != "" {
 			return v
