@@ -1,6 +1,8 @@
 name: CI
 on:
+  # Branches run once, through their pull request.
   push:
+    branches: [main]
   pull_request:
 # The release number the installers and the core carry (and Settings shows).
 env:
