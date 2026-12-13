@@ -2404,6 +2404,48 @@ func TestPackageRuleGoesOnOnceTheStatusPortIsFree(t *testing.T) {
 	}
 }
 
+// SB-1: in the Windows package a rule withdrawn for another account comes back as such (also
+// beside a manual proxy, which then is not the user's choice), at the late bind and at the next
+// start.
+func TestPackageRuleWithdrawnForAnotherAccountComesBack(t *testing.T) {
+	platform.Packaged = true
+	t.Cleanup(func() { platform.Packaged = false })
+	h := newHarness(t)
+	h.otherListens.Store(true)
+	blocker, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(h.cfg.HTTPPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := h.start(nil)
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if h.withdrawn.Load() != 1 || !exists(marker) {
+		blocker.Close()
+		t.Fatal(h.withdrawn.Load(), exists(marker))
+	}
+	h.otherListens.Store(false)
+	blocker.Close()
+	if !waitFor(3*time.Second, func() bool { return d.HTTP() != nil && h.reinstated.Load() == 1 }) {
+		t.Fatal(d.HTTP() != nil, h.reinstated.Load())
+	}
+	if h.afterWithdraw.Load() != 1 || exists(marker) {
+		t.Fatal(h.afterWithdraw.Load(), exists(marker))
+	}
+	// Stopped while withdrawn: the next start puts it back as withdrawn, once.
+	h.teardown()
+	h.d = nil
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return !exists(marker) }) {
+		t.Fatal("marker left")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if h.reinstated.Load() != 2 || h.afterWithdraw.Load() != 2 {
+		t.Fatal(h.reinstated.Load(), h.afterWithdraw.Load())
+	}
+}
+
 // The user's own proxy server carries everything the rule does not send through Uni VPN, also
 // while another program holds the SOCKS port.
 func TestPACPassesEverythingElseToTheManualProxy(t *testing.T) {

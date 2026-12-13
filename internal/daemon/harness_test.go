@@ -67,11 +67,12 @@ type harness struct {
 	unversioned atomic.Bool
 	covered     atomic.Int64 // ProxyCover calls
 	// otherListens: another account holds the status port (OtherAccountListens).
-	otherListens atomic.Bool
-	withdrawn    atomic.Int64 // ProxyWithdraw calls
-	reinstated   atomic.Int64 // ProxyInstall calls
-	knocked      atomic.Int64 // Knock calls
-	cisco        atomic.Bool
+	otherListens  atomic.Bool
+	withdrawn     atomic.Int64 // ProxyWithdraw calls
+	reinstated    atomic.Int64 // ProxyInstall calls
+	afterWithdraw atomic.Int64 // of them, after a withdraw
+	knocked       atomic.Int64 // Knock calls
+	cisco         atomic.Bool
 
 	mu          sync.Mutex
 	password    []byte
@@ -193,10 +194,15 @@ func (h *harness) start(edit func(*Options), before ...func(*Daemon)) *Daemon {
 			defer h.mu.Unlock()
 			h.refreshed = append(h.refreshed, port)
 		},
-		ProxyUnversioned:    func(int) bool { return h.unversioned.Load() },
-		ProxyCover:          func(int) { h.covered.Add(1) },
-		ProxyWithdraw:       func(int) bool { h.withdrawn.Add(1); return true },
-		ProxyInstall:        func(int) { h.reinstated.Add(1) },
+		ProxyUnversioned: func(int) bool { return h.unversioned.Load() },
+		ProxyCover:       func(int) { h.covered.Add(1) },
+		ProxyWithdraw:    func(int) bool { h.withdrawn.Add(1); return true },
+		ProxyInstall: func(_ int, withdrawn bool) {
+			if withdrawn {
+				h.afterWithdraw.Add(1)
+			}
+			h.reinstated.Add(1)
+		},
 		ManualProxy:         func() *pac.Upstream { return nil },
 		OtherAccountListens: func(int) bool { return h.otherListens.Load() },
 		Knock:               func(int) { h.knocked.Add(1) },

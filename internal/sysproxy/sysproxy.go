@@ -754,14 +754,26 @@ func (s *System) Install(httpPort int, backup string) (string, error) {
 
 // InstallOnce is Install for the Windows package, which has no setup and runs it at every
 // start: once the rule went on (the backup exists), another setting the user chose since stays,
-// a proxy server set by hand without our rule too.
-func (s *System) InstallOnce(httpPort int, backup string) (string, error) {
-	if _, err := os.Stat(backupOr(backup)); err == nil {
-		if s.State(httpPort) == "foreign" {
+// a proxy server set by hand without our rule too. withdrawn: our own Withdraw switched the rule
+// off (WithdrawnName), so a proxy server beside no rule is not the user's choice: only another
+// rule stays then.
+func (s *System) InstallOnce(httpPort int, backup string, withdrawn bool) (string, error) {
+	if _, err := os.Stat(backupOr(backup)); err == nil && s.State(httpPort) == "foreign" {
+		if !withdrawn || s.otherRule(httpPort) {
 			return "kept", nil
 		}
 	}
 	return s.Install(httpPort, backup)
+}
+
+// otherRule: an automatic proxy setting that is not ours is on (on Windows; elsewhere any
+// foreign setting counts).
+func (s *System) otherRule(httpPort int) bool {
+	if !s.windows() {
+		return true
+	}
+	url, err := s.WinGet()
+	return err != nil || (url != "" && !IsOurs(url, httpPort))
 }
 
 // backupOr is backup, or BackupPath() for "".
@@ -948,8 +960,8 @@ func Unversioned(httpPort int) bool                       { return Default().Unv
 func Cover(httpPort int)                                  { Default().Cover(httpPort, "") }
 func Withdraw(httpPort int) bool                          { return Default().Withdraw(httpPort) }
 func Install(httpPort int, backup string) (string, error) { return Default().Install(httpPort, backup) }
-func InstallOnce(httpPort int, backup string) (string, error) {
-	return Default().InstallOnce(httpPort, backup)
+func InstallOnce(httpPort int, backup string, withdrawn bool) (string, error) {
+	return Default().InstallOnce(httpPort, backup, withdrawn)
 }
 func Uninstall(backup string) (string, error) { return Default().Uninstall(backup) }
 func State(httpPort int) string               { return Default().State(httpPort) }

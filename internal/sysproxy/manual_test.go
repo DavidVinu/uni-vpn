@@ -86,25 +86,64 @@ func TestWindowsInstallOnceKeepsALaterManualProxy(t *testing.T) {
 	s := windowsSystem(reg)
 	s.WinManual = func() (string, string, error) { return server, "", nil }
 	backup := tempBackup(t, "backup.json")
-	if got, _ := s.InstallOnce(1081, backup); got != "ok" {
+	if got, _ := s.InstallOnce(1081, backup, false); got != "ok" {
 		t.Fatal(got)
 	}
 	// Our rule still on: the manual proxy carries everything else, the rule is renewed.
 	server = "proxy.corp:8080"
-	if got, _ := s.InstallOnce(1081, backup); got != "manual" || !IsOurs(reg.url, 1081) {
+	if got, _ := s.InstallOnce(1081, backup, false); got != "manual" || !IsOurs(reg.url, 1081) {
 		t.Fatal(got, reg.url)
 	}
 	reg.url = ""
 	if got := s.State(1081); got != "foreign" {
 		t.Fatal(got)
 	}
-	if got, _ := s.InstallOnce(1081, backup); got != "kept" || reg.url != "" {
+	if got, _ := s.InstallOnce(1081, backup, false); got != "kept" || reg.url != "" {
 		t.Fatal(got, reg.url)
 	}
 	// Switched off again: the rule comes back.
 	server = ""
-	if got, _ := s.InstallOnce(1081, backup); got != "ok" || !IsOurs(reg.url, 1081) {
+	if got, _ := s.InstallOnce(1081, backup, false); got != "ok" || !IsOurs(reg.url, 1081) {
 		t.Fatal(got, reg.url)
+	}
+}
+
+// SB-1: our own Withdraw (another account held the status port) is not the user's choice: once
+// the port is ours again, the rule comes back beside the manual proxy. A rule of another
+// program set meanwhile stays.
+func TestSBWithdrawnRuleComesBackBesideAManualProxy(t *testing.T) {
+	reg := &registry{}
+	s := manualWindows(reg, "127.0.0.1:7890")
+	backup := tempBackup(t, "backup.json")
+	if got, _ := s.InstallOnce(1081, backup, false); got != "manual" || !IsOurs(reg.url, 1081) {
+		t.Fatal(got, reg.url)
+	}
+	if !s.withdraw(1081, backup) || reg.url != "" {
+		t.Fatal("not withdrawn", reg.url)
+	}
+	if got, _ := s.InstallOnce(1081, backup, true); got != "manual" || !IsOurs(reg.url, 1081) {
+		t.Fatalf("rule not back: result %q url %q", got, reg.url)
+	}
+	s.withdraw(1081, backup)
+	reg.url = "http://corp/wpad.dat"
+	if got, _ := s.InstallOnce(1081, backup, true); got != "kept" || reg.url != "http://corp/wpad.dat" {
+		t.Fatal(got, reg.url)
+	}
+}
+
+func TestSCWithdrawThenInstallOnceWithManualProxy(t *testing.T) {
+	reg := &registry{}
+	s := windowsSystem(reg)
+	s.WinManual = func() (string, string, error) { return "127.0.0.1:7890", "<local>", nil }
+	backup := tempBackup(t, "backup.json")
+	if got, _ := s.InstallOnce(1081, backup, false); got != "manual" || !IsOurs(reg.url, 1081) {
+		t.Fatal("first", got, reg.url)
+	}
+	if !s.Withdraw(1081) || reg.url != "" {
+		t.Fatal("withdraw", reg.url)
+	}
+	if got, _ := s.InstallOnce(1081, backup, true); !IsOurs(reg.url, 1081) {
+		t.Fatal("rule never comes back", got, reg.url)
 	}
 }
 

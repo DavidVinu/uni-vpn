@@ -1057,15 +1057,15 @@ func TestWindowsInstallOnceKeepsALaterSetting(t *testing.T) {
 	reg := &registry{}
 	s := windowsSystem(reg)
 	backup := tempBackup(t, "backup.json")
-	if got, _ := s.InstallOnce(1081, backup); got != "ok" {
+	if got, _ := s.InstallOnce(1081, backup, false); got != "ok" {
 		t.Fatal(got)
 	}
 	reg.url = "http://corp/wpad.dat"
-	if got, _ := s.InstallOnce(1081, backup); got != "kept" || reg.url != "http://corp/wpad.dat" {
+	if got, _ := s.InstallOnce(1081, backup, false); got != "kept" || reg.url != "http://corp/wpad.dat" {
 		t.Fatal(got, reg.url)
 	}
 	reg.url = ""
-	if got, _ := s.InstallOnce(1081, backup); got != "ok" || !IsOurs(reg.url, 1081) {
+	if got, _ := s.InstallOnce(1081, backup, false); got != "ok" || !IsOurs(reg.url, 1081) {
 		t.Fatal(got, reg.url)
 	}
 }
@@ -1074,7 +1074,7 @@ func TestWindowsInstallOnceReplacesAForeignSettingTheFirstTime(t *testing.T) {
 	reg := &registry{url: "http://corp/wpad.dat"}
 	s := windowsSystem(reg)
 	backup := tempBackup(t, "backup.json")
-	if got, _ := s.InstallOnce(1081, backup); got != "replaced" || !IsOurs(reg.url, 1081) {
+	if got, _ := s.InstallOnce(1081, backup, false); got != "replaced" || !IsOurs(reg.url, 1081) {
 		t.Fatal(got, reg.url)
 	}
 }

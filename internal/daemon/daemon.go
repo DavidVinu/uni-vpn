@@ -140,9 +140,10 @@ type Options struct {
 	// ProxyCover gives the rule to network services added since the install (sysproxy.Cover).
 	ProxyCover func(httpPort int)
 	// ProxyWithdraw switches the rule off while another account holds the status port
-	// (sysproxy.Withdraw); ProxyInstall puts it back (sysproxy.Install).
+	// (sysproxy.Withdraw); ProxyInstall puts it back (sysproxy.Install), withdrawn when
+	// portHeld or setup switched it off (sysproxy.WithdrawnName).
 	ProxyWithdraw func(httpPort int) bool
-	ProxyInstall  func(httpPort int)
+	ProxyInstall  func(httpPort int, withdrawn bool)
 	// ManualProxy is the proxy server the user set by hand, which the rule passes everything
 	// else to (sysproxy.ManualProxy); nil for none.
 	ManualProxy func() *pac.Upstream
@@ -373,12 +374,12 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 		}
 	}
 	if opts.ProxyInstall == nil {
-		opts.ProxyInstall = func(port int) { sysproxy.Install(port, "") }
+		opts.ProxyInstall = func(port int, _ bool) { sysproxy.Install(port, "") }
 		if platform.Packaged {
-			opts.ProxyInstall = func(port int) { sysproxy.InstallOnce(port, "") }
+			opts.ProxyInstall = func(port int, withdrawn bool) { sysproxy.InstallOnce(port, "", withdrawn) }
 		}
 		if platform.IsAndroid || platform.IsIOS {
-			opts.ProxyInstall = func(int) {}
+			opts.ProxyInstall = func(int, bool) {}
 		}
 	}
 	if opts.ManualProxy == nil {
@@ -1407,9 +1408,10 @@ func (d *Daemon) Run() {
 	d.http = server
 	d.mu.Unlock()
 	d.bindForwarder()
-	if platform.Packaged && server != nil {
-		// No setup runs in the Windows package: the rule for the websites goes on here.
-		d.opts.ProxyInstall(httpPort)
+	if platform.Packaged && server != nil && !d.ruleWithdrawn() {
+		// No setup runs in the Windows package: the rule for the websites goes on here (after
+		// a withdraw, reinstateRule puts it back).
+		d.opts.ProxyInstall(httpPort, false)
 	}
 	if ready := d.opts.ReadyFile; ready != "" {
 		// Left by a core that was killed (the iPhone ends an extension over its memory limit):
@@ -1571,10 +1573,9 @@ func (d *Daemon) bindHTTP() {
 	d.mu.Lock()
 	d.http, d.httpWaiting, d.heldByOther = server, nil, false
 	d.mu.Unlock()
-	if platform.Packaged {
+	if platform.Packaged && !d.ruleWithdrawn() {
 		// Run left it off while the port was busy, and no setup put it on.
-		os.Remove(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName))
-		d.opts.ProxyInstall(server.Port)
+		d.opts.ProxyInstall(server.Port, false)
 		return
 	}
 	d.reinstateRule(server.Port)
@@ -1685,13 +1686,18 @@ func knock(port int) {
 // reinstateRule puts back the rule that portHeld switched off, or setup left off, once the
 // status port is ours (sysproxy.WithdrawnName).
 func (d *Daemon) reinstateRule(port int) {
-	marker := filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName)
-	if _, err := os.Stat(marker); err != nil {
+	if !d.ruleWithdrawn() {
 		return
 	}
-	d.opts.ProxyInstall(port)
-	os.Remove(marker)
+	d.opts.ProxyInstall(port, true)
+	os.Remove(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName))
 	d.logf(slog.LevelInfo, "The status port is this account's again: the rule for the websites is on again")
+}
+
+// ruleWithdrawn: portHeld or setup switched the rule off (sysproxy.WithdrawnName).
+func (d *Daemon) ruleWithdrawn() bool {
+	_, err := os.Stat(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName))
+	return err == nil
 }
 
 // --- Demand ------------------------------------------------------------------
