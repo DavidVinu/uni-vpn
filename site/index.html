@@ -255,7 +255,15 @@ detect().then(d => {
     p.textContent = t(need);
     note.before(p);
   }
-  if (d.kind === "mac") note.appendChild(tip("mac"));
+  // Every Mac stops the unsigned installer once: the way past it shows when its download starts.
+  if (d.kind === "mac") main.querySelectorAll("a[href$='.pkg']").forEach(a => a.addEventListener("click", () => {
+    if (document.querySelector(".guide")) return;
+    const g = document.createElement("div");
+    g.className = "guide";
+    g.innerHTML = "<p></p>";
+    g.firstChild.textContent = t("mac");
+    note.before(g);
+  }));
   // The browser holds the unsigned installer back first: Edge, Chrome (and Brave) and the others
   // each in their own way.
   const ua = navigator.userAgent;
