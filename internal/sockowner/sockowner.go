@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -26,8 +27,11 @@ var errNoSession = errors.New("no sign-in session to compare")
 // there is not this account's.
 var ErrServiceClient = errors.New("the client is a service, outside any sign-in session")
 
-// serviceSIDs are LocalSystem, LocalService and NetworkService.
-var serviceSIDs = map[string]bool{"S-1-5-18": true, "S-1-5-19": true, "S-1-5-20": true}
+// personSID: an account of a person, local or domain (S-1-5-21-) or Entra ID (S-1-12-1-). Others
+// in session 0 are services: LocalSystem, NT SERVICE\x (S-1-5-80-), IIS app pools (S-1-5-82-).
+func personSID(sid string) bool {
+	return strings.HasPrefix(sid, "S-1-5-21-") || strings.HasPrefix(sid, "S-1-12-1-")
+}
 
 // row is one end of a TCP connection in the system's table.
 type row struct {
@@ -104,7 +108,7 @@ func sessionZero(sidOf func(pid uint32) (string, error), pid uint32, selfSID str
 		return false, ErrServiceClient
 	case sid == selfSID:
 		return false, nil
-	case serviceSIDs[sid]:
+	case !personSID(sid):
 		return false, ErrServiceClient
 	}
 	return true, nil
