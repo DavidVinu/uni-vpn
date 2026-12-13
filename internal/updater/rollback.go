@@ -48,6 +48,8 @@ type trial struct {
 	Since   int64  `json:"since"` // Unix seconds of the first counted start
 	// Ready is when the last counted start got ready (Unix seconds), 0 before.
 	Ready int64 `json:"ready,omitempty"`
+	// ReadyBy is the account whose start got ready: only its crash file tells a crash.
+	ReadyBy string `json:"ready_by,omitempty"`
 }
 
 func (u *Updater) previous() string { return filepath.Join(filepath.Dir(u.Root), PreviousDir) }
@@ -187,11 +189,13 @@ func (u *Updater) StartTrial(now, lastCrash time.Time) (rolledBack string, err e
 		os.Remove(filepath.Join(u.Root, TrialFile))
 		return "", nil
 	}
-	if t.Ready != 0 && lastCrash.Unix() < t.Ready {
+	if t.Ready != 0 && t.ReadyBy == u.Account && lastCrash.Unix() < t.Ready {
 		os.Remove(filepath.Join(u.Root, TrialFile))
 		return "", nil
 	}
-	t.Ready = 0
+	// Another account's run got ready: whether it crashed is in its crash file, so this start
+	// counts.
+	t.Ready, t.ReadyBy = 0, ""
 	if since := time.Unix(t.Since, 0); now.Before(since) || now.Sub(since) > TrialWindow {
 		t.Starts, t.Since = 0, now.Unix()
 	}
@@ -220,7 +224,7 @@ func (u *Updater) TrialReady(now time.Time) {
 		return
 	}
 	if t, err := u.readTrial(); err == nil && t.Commit == u.Commit {
-		t.Ready = now.Unix()
+		t.Ready, t.ReadyBy = now.Unix(), u.Account
 		_ = u.writeTrial(t)
 	}
 }

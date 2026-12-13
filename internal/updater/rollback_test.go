@@ -438,3 +438,101 @@ func TestGoingBackRemovesAddedFolders(t *testing.T) {
 		t.Fatal("removed too much")
 	}
 }
+
+func pkgOf(t *testing.T, commit, version string) string {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "bin/uni-vpn-core"), "#!/bin/sh\necho uni-vpn "+version+" "+commit+"\n")
+	os.Chmod(filepath.Join(dir, "bin/uni-vpn-core"), 0o755)
+	write(t, filepath.Join(dir, "ui/x.txt"), version)
+	write(t, filepath.Join(dir, CommitFile), commit+"\n")
+	return dir
+}
+
+func accountUpdater(root, commit, account string) *Updater {
+	return &Updater{Root: root, Commit: commit, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Exe: ExeName(runtime.GOOS),
+		Run: RunHidden, Files: osFS{}, Account: account}
+}
+
+// TB-1: two Windows accounts share the install. B's daemon (X) staged Y while its tunnel was
+// in use; meanwhile A's daemon installed Y and then Z. B's stale Y is not installed over Z.
+func TestAStalePendingUpdateDoesNotGoBack(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell scripts")
+	}
+	const x, y, z = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222",
+		"3333333333333333333333333333333333333333"
+	root := filepath.Join(t.TempDir(), "uni-vpn")
+	write(t, filepath.Join(root, "bin/uni-vpn-core"), "#!/bin/sh\necho uni-vpn 0.1.1 "+x+"\n")
+	write(t, filepath.Join(root, "ui/x.txt"), "0.1.1")
+	write(t, filepath.Join(root, CommitFile), x+"\n")
+	ctx := context.Background()
+	py, pz := pkgOf(t, y, "0.1.2"), pkgOf(t, z, "0.1.3")
+	b := accountUpdater(root, x, "B")
+	if c, err := b.FromPackage(ctx, py, "0.1.1"); c != y || err != nil {
+		t.Fatal(c, err)
+	}
+	a := accountUpdater(root, x, "A")
+	if c, err := a.FromPackage(ctx, py, "0.1.1"); c != y || err != nil {
+		t.Fatal(c, err)
+	}
+	if _, err := a.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	a = accountUpdater(root, y, "A")
+	a.StartTrial(time.Now(), time.Time{})
+	a.EndTrial()
+	if c, err := a.FromPackage(ctx, pz, "0.1.2"); c != z || err != nil {
+		t.Fatal(c, err)
+	}
+	if _, err := a.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.Apply(); err == nil {
+		t.Fatal("B installed", got)
+	}
+	commit, _ := os.ReadFile(filepath.Join(root, CommitFile))
+	from, _ := os.ReadFile(filepath.Join(filepath.Dir(root), PreviousDir, prevFrom))
+	if strings.TrimSpace(string(commit)) != z || strings.TrimSpace(string(from)) != y || !OnTrial(root) {
+		t.Fatalf("disk %s, copy from %s", commit, from)
+	}
+	// B's next check finds Z, which is in place already: B restarts into it, and the copy and
+	// the trial stay.
+	if c, err := b.FromPackage(ctx, pz, "0.1.1"); c != z || err != nil {
+		t.Fatal(c, err)
+	}
+	if got, err := b.Apply(); got != z || err != nil {
+		t.Fatal(got, err)
+	}
+	from, _ = os.ReadFile(filepath.Join(filepath.Dir(root), PreviousDir, prevFrom))
+	if tr, err := a.readTrial(); strings.TrimSpace(string(from)) != y || err != nil || tr.Commit != z {
+		t.Fatalf("copy from %s, trial %+v %v", from, tr, err)
+	}
+}
+
+// TB-2: accounts share the trial but not the crash file. A's run got ready and crashed; B's
+// start does not end the trial, and A's crash counts.
+func TestAnotherAccountsStartDoesNotEndTheTrial(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "uni-vpn")
+	write(t, filepath.Join(root, "bin/uni-vpn-core"), "x")
+	write(t, filepath.Join(root, TrialFile), `{"commit":"`+commitB+`","starts":0,"since":0}`)
+	write(t, filepath.Join(filepath.Dir(root), PreviousDir, prevFrom), commitA)
+	now := time.Now()
+	a, b := accountUpdater(root, commitB, "A"), accountUpdater(root, commitB, "B")
+	a.StartTrial(now, time.Time{})
+	a.TrialReady(now.Add(time.Second))
+	b.StartTrial(now.Add(25*time.Second), time.Time{})
+	if !OnTrial(root) {
+		t.Fatal("B's start ended A's trial")
+	}
+	a.StartTrial(now.Add(30*time.Second), now.Add(20*time.Second))
+	tr, err := a.readTrial()
+	if err != nil || tr.Starts != 3 {
+		t.Fatal(tr, err)
+	}
+	// A run of its own that got ready and stopped without a crash still ends it.
+	a.TrialReady(now.Add(31 * time.Second))
+	a.StartTrial(now.Add(40*time.Second), now.Add(20*time.Second))
+	if OnTrial(root) {
+		t.Fatal("A's stop after ready did not end the trial")
+	}
+}

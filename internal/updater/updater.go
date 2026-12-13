@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -104,6 +105,9 @@ type Updater struct {
 	Windows bool
 	// Exe is the program's own path below Root, slash-separated.
 	Exe string
+	// Account is who runs it (a user id, on Windows a SID): on Windows every account's daemon
+	// shares the install and its trial, but not its crash file.
+	Account string
 	// rootErr is why Root is not an installation the updater may change.
 	rootErr string
 
@@ -124,6 +128,9 @@ func ExeName(goos string) string {
 func New(commit string) *Updater {
 	u := &Updater{Commit: commit, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Client: http.DefaultClient,
 		Run: RunHidden, Files: osFS{}, Windows: runtime.GOOS == "windows", Exe: ExeName(runtime.GOOS)}
+	if me, err := user.Current(); err == nil {
+		u.Account = me.Uid
+	}
 	exe, err := os.Executable()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)
@@ -564,6 +571,16 @@ func (u *Updater) Apply() (string, error) {
 	// updates the same folder).
 	if s.commit == u.Skipped() {
 		return "", skippedError(s.commit)
+	}
+	// Another account's daemon installed another version while this one waited: this one
+	// would go back to an older one and drop the copy that version goes back to.
+	data, _ := os.ReadFile(filepath.Join(u.Root, CommitFile))
+	switch c := strings.TrimSpace(string(data)); {
+	case c == s.commit && c != u.Commit:
+		// Installed already (.commit goes last): a restart runs it.
+		return s.commit, nil
+	case c != "" && c != u.Commit:
+		return "", errorf("another version was installed meanwhile")
 	}
 	if err := u.install(s); err != nil {
 		return "", errorf("installing the update failed: %s", err)
