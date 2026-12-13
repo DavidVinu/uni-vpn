@@ -3,6 +3,7 @@ package sysproxy
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -342,5 +343,107 @@ func TestIPv6Address(t *testing.T) {
 	}
 	if got := address("::1"); got != "[::1]" {
 		t.Error(got)
+	}
+}
+
+// --- The environment (Xfce, LXQt, KDE's "use system proxy configuration") ---
+
+// SD-2: on Xfce Chrome read http_proxy before our auto_proxy took its place: our rule passes
+// everything else to that proxy.
+func TestSDXfceEnvProxyIsKept(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{"XDG_CURRENT_DESKTOP": "XFCE", "HOME": home,
+		"http_proxy": "http://proxy.dorm:3128/", "https_proxy": "http://proxy.dorm:3128/", "no_proxy": "localhost,.dorm, uni.example",
+		"auto_proxy": "http://127.0.0.1:1081/proxy.pac"}
+	backup := tempBackup(t, "b.json")
+	if got, _ := system("linux", (&runner{answers: gsettings("none", "")}).run, env).Install(1081, backup); got != "ok" {
+		t.Fatal(got)
+	}
+	r := &runner{answers: gsettings("auto", "http://127.0.0.1:1081/proxy.pac?v=1")}
+	want := &pac.Upstream{HTTP: "PROXY proxy.dorm:3128", HTTPS: "PROXY proxy.dorm:3128",
+		Bypass: []string{"localhost", "*.localhost", ".dorm", "uni.example", "*.uni.example"}}
+	if got := system("linux", r.run, env).Manual(backup); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	// On GNOME Chrome reads GNOME's setting, not the environment: as before.
+	env["XDG_CURRENT_DESKTOP"] = "GNOME"
+	if got := system("linux", r.run, env).Manual(backup); got != nil {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestEnvManualSources(t *testing.T) {
+	etc := filepath.Join(t.TempDir(), "environment")
+	old := etcEnvironment
+	etcEnvironment = etc
+	t.Cleanup(func() { etcEnvironment = old })
+	env := map[string]string{"XDG_CURRENT_DESKTOP": "LXQt"}
+	off := gsettings("auto", "http://127.0.0.1:1081/proxy.pac?v=1")
+	backup := tempBackup(t, "b.json")
+	// None anywhere.
+	if got := system("linux", (&runner{answers: off}).run, env).Manual(backup); got != nil {
+		t.Fatalf("%+v", got)
+	}
+	// /etc/environment, quoted.
+	os.WriteFile(etc, []byte("PATH=\"/usr/bin\"\n# comment\nHTTP_PROXY=\"http://10.0.0.1:8080\"\n"), 0o644)
+	want := &pac.Upstream{HTTP: "PROXY 10.0.0.1:8080"}
+	if got := system("linux", (&runner{answers: off}).run, env).Manual(backup); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	// The service manager's, which the session gave it, before /etc/environment.
+	r := &runner{answers: append([]answer{{"systemctl --user show-environment", 0,
+		"HOME=/home/u\nall_proxy=socks5h://127.0.0.1:7891\nNO_PROXY=*\n"}}, off...)}
+	if got := system("linux", r.run, env).Manual(backup); got != nil {
+		t.Fatalf("no_proxy *: %+v", got)
+	}
+	r = &runner{answers: append([]answer{{"systemctl --user show-environment", 0,
+		"HOME=/home/u\nall_proxy=$'socks5h://127.0.0.1:7891'\n"}}, off...)}
+	want = &pac.Upstream{HTTP: "SOCKS5 127.0.0.1:7891; SOCKS 127.0.0.1:7891", HTTPS: "SOCKS5 127.0.0.1:7891; SOCKS 127.0.0.1:7891"}
+	if got := system("linux", r.run, env).Manual(backup); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	// Its own first, without asking further.
+	env["https_proxy"] = "[fd00::1]:3128"
+	r = &runner{answers: off}
+	if got := system("linux", r.run, env).Manual(backup); !reflect.DeepEqual(got, &pac.Upstream{HTTPS: "PROXY [fd00::1]:3128"}) ||
+		r.called("systemctl", "--user", "show-environment") {
+		t.Fatalf("%+v", got)
+	}
+	// A service that does not know the desktop: setup recorded it.
+	delete(env, "XDG_CURRENT_DESKTOP")
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	if got := system("linux", (&runner{answers: off}).run, env).Manual(backup); got != nil {
+		t.Fatalf("not recorded: %+v", got)
+	}
+	os.MkdirAll(filepath.Join(state, "uni-vpn"), 0o700)
+	os.WriteFile(filepath.Join(state, "uni-vpn", RuleAtStartName), nil, 0o600)
+	if got := system("linux", (&runner{answers: off}).run, env).Manual(backup); got == nil {
+		t.Fatal("recorded")
+	}
+}
+
+// KDE's "use system proxy configuration" reads the environment, also once our rule replaced it.
+func TestKDEEnvProxy(t *testing.T) {
+	backup := tempBackup(t, "backup.json")
+	s := kde(&runner{answers: kdeManualAnswers(KDEEnv)})
+	env := map[string]string{"XDG_CURRENT_DESKTOP": "KDE", "http_proxy": "proxy.corp:3128"}
+	s.Getenv = func(k string) string { return env[k] }
+	if got := s.Manual(backup); got == nil || got.HTTP != "PROXY proxy.corp:3128" {
+		t.Fatalf("%+v", got)
+	}
+	s.Run = (&runner{answers: kdeManualAnswers(KDEPAC)}).run
+	if got := s.Manual(backup); got != nil {
+		t.Fatalf("no backup: %+v", got)
+	}
+	os.WriteFile(backup, []byte(`{"kde": {"type": "4", "url": ""}}`), 0o600)
+	if got := s.Manual(backup); got == nil || got.HTTP != "PROXY proxy.corp:3128" {
+		t.Fatalf("%+v", got)
+	}
+	// Withdrawn: back to the environment's.
+	r := &runner{answers: kdeManualAnswers(KDEPAC)}
+	s.Run = r.run
+	if !s.withdraw(1081, backup) || !r.called("/usr/bin/kwriteconfig6", "--file", "kioslaverc", "--group", KDEGroup, "--key", "ProxyType", KDEEnv) {
+		t.Fatal(r.calls)
 	}
 }

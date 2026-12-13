@@ -3,6 +3,7 @@ package sysproxy
 import (
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/DavidVinu/uni-vpn/internal/pac"
+	"github.com/DavidVinu/uni-vpn/internal/platform"
 )
 
 // The proxy server the user set by hand (a company proxy, Clash or v2rayN in "system proxy"
@@ -222,13 +224,19 @@ var reQuoted = regexp.MustCompile(`'((?:[^'\\]|\\.)*)'`)
 
 // linuxManual: the manual mode of KDE on a KDE desktop, else GNOME's. Our rule replaced it
 // (Install sets the automatic mode); its servers stay in the settings, and the backup says
-// whether they were in use.
+// whether they were in use. Else the proxy from the environment where the browsers read it.
 func (s *System) linuxManual(backup string) *pac.Upstream {
 	if kde := s.kdeGet(); kde != nil {
-		if kde.Type == "1" || (kde.Type == KDEPAC && wasManual(backup, func(saved *Snapshot) bool {
-			return saved.KDE != nil && saved.KDE.Type == "1"
-		})) {
+		kdeWas := func(typ string) bool {
+			return kde.Type == typ || (kde.Type == KDEPAC && wasManual(backup, func(saved *Snapshot) bool {
+				return saved.KDE != nil && saved.KDE.Type == typ
+			}))
+		}
+		if kdeWas("1") {
 			return s.kdeManual()
+		}
+		if kdeWas(KDEEnv) {
+			return s.envManual()
 		}
 		return nil
 	}
@@ -236,6 +244,9 @@ func (s *System) linuxManual(backup string) *pac.Upstream {
 	if !ok || (mode != "manual" && !(mode == "auto" && wasManual(backup, func(saved *Snapshot) bool {
 		return saved.GNOME != nil && saved.GNOME.Mode == "manual"
 	}))) {
+		if s.browsersReadEnv() {
+			return s.envManual()
+		}
 		return nil
 	}
 	get := func(scheme, key string) string {
@@ -253,6 +264,127 @@ func (s *System) linuxManual(backup string) *pac.Upstream {
 		}
 	}
 	return upstream(proxyTo(server("http")), proxyTo(server("https")), socksTo(server("socks")), bypass)
+}
+
+// browsersReadEnv: Chrome, Edge and Brave in this account's sessions read the proxy from the
+// environment (Xfce, LXQt and others). A service may not know the desktop: setup recorded it
+// then (RuleAtStartName).
+func (s *System) browsersReadEnv() bool {
+	if NamesDesktop(s.Getenv) {
+		return !ChromeReadsSettings(s.Getenv)
+	}
+	_, err := os.Stat(filepath.Join(platform.StateDir(), RuleAtStartName))
+	return err == nil
+}
+
+// etcEnvironment gives every login session its variables (pam_env).
+var etcEnvironment = "/etc/environment"
+
+var envProxyVars = [...]string{"http_proxy", "https_proxy", "all_proxy"}
+
+// envManual is the proxy of http_proxy, https_proxy, all_proxy and no_proxy (also in capitals),
+// as Chrome reads them: from the core's own environment, else the user's service manager's
+// (the session may give it its variables after the core started), else /etc/environment.
+// auto_proxy, our rule in the session files, is no server.
+func (s *System) envManual() *pac.Upstream {
+	get := s.Getenv
+	for _, source := range []func() map[string]string{
+		func() map[string]string {
+			r, err := s.read("systemctl", "--user", "show-environment")
+			if err != nil || r.Code != 0 {
+				return nil
+			}
+			return envVars(r.Stdout)
+		},
+		func() map[string]string {
+			data, _ := os.ReadFile(etcEnvironment)
+			return envVars(string(data))
+		},
+	} {
+		if hasProxyVar(get) {
+			break
+		}
+		vars := source()
+		get = func(name string) string { return vars[name] }
+	}
+	value := func(name string) string {
+		if v := strings.TrimSpace(get(name)); v != "" {
+			return v
+		}
+		return strings.TrimSpace(get(strings.ToUpper(name)))
+	}
+	http, https := envProxy(value("http_proxy")), envProxy(value("https_proxy"))
+	if all := envProxy(value("all_proxy")); all != "" {
+		http, https = all, all
+	}
+	var bypass []string
+	for _, e := range strings.FieldsFunc(value("no_proxy"), func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		switch {
+		case e == "*":
+			return nil
+		case strings.HasPrefix(e, ".") || strings.HasPrefix(e, "*"):
+			bypass = append(bypass, e)
+		default:
+			// A name covers its subdomains too.
+			bypass = append(bypass, e, "*."+e)
+		}
+	}
+	return upstream(http, https, "", bypass)
+}
+
+func hasProxyVar(get func(string) string) bool {
+	for _, name := range envProxyVars {
+		if get(name) != "" || get(strings.ToUpper(name)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// envProxy is the rule's answer for a variable's value ("http://host:port/", "host:port",
+// "socks5://host:port").
+func envProxy(value string) string {
+	addr := address(value)
+	if addr == "" {
+		return ""
+	}
+	scheme, _, ok := strings.Cut(strings.ToLower(value), "://")
+	if !ok {
+		scheme = "http"
+	}
+	switch scheme {
+	case "socks", "socks5", "socks5h":
+		return socksTo(addr)
+	case "socks4", "socks4a":
+		return "SOCKS " + addr
+	case "https":
+		return "HTTPS " + addr
+	case "http":
+		return proxyTo(addr)
+	}
+	return ""
+}
+
+// envVars reads NAME=value lines (/etc/environment, systemctl show-environment); quotes around
+// a value go.
+func envVars(text string) map[string]string {
+	vars := map[string]string{}
+	for _, line := range splitLines(text) {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "export ")
+		name, value, ok := strings.Cut(line, "=")
+		if !ok || strings.HasPrefix(name, "#") {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if strings.HasPrefix(value, "$'") {
+			value = value[1:] // systemctl's quoting of special characters
+		}
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+			value = value[1 : len(value)-1]
+		}
+		vars[strings.TrimSpace(name)] = value
+	}
+	return vars
 }
 
 func wasManual(backup string, manual func(*Snapshot) bool) bool {

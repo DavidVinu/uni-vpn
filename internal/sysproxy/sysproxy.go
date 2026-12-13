@@ -30,6 +30,7 @@ const (
 	Schema   = "org.gnome.system.proxy"
 	KDEGroup = "Proxy Settings"
 	KDEPAC   = "2"
+	KDEEnv   = "4" // "use system proxy configuration": the environment's
 	Timeout  = 20 * time.Second
 )
 
@@ -831,8 +832,8 @@ func (s *System) withdraw(httpPort int, backup string) bool {
 	}
 	if k := now.KDE; k != nil && k.Type == KDEPAC && IsOurs(k.URL, httpPort) {
 		typ := "0"
-		if saved != nil && saved.KDE != nil && saved.KDE.Type == "1" {
-			typ = "1"
+		if saved != nil && saved.KDE != nil && (saved.KDE.Type == "1" || saved.KDE.Type == KDEEnv) {
+			typ = saved.KDE.Type
 		}
 		if s.kdeSet(typ, k.URL, true) == nil {
 			off = true
