@@ -18,6 +18,7 @@ func supervise(getenv func(string) string, environ []string, onTrial func() bool
 	for {
 		code := run(env)
 		if code == updater.RestartExit {
+			retries = 0 // another version: an update, or the previous one again
 			continue
 		}
 		if code == 0 || retries > updater.TrialStarts || !onTrial() {

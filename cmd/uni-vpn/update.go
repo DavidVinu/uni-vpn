@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	"github.com/DavidVinu/uni-vpn/internal/config"
@@ -39,16 +40,45 @@ func executable() string {
 
 // trial counts this start while the version the last update installed is on trial
 // (updater.StartTrial). It returns a note for the log, and back when the previous version is
-// in place again and this one must start that.
-func trial(u *updater.Updater, now time.Time) (note string, back bool) {
-	bad, err := u.StartTrial(now)
+// in place again and this one must start that. While a version is on trial, a crash report
+// goes to crashes: the next start tells a crash from a stop by its time.
+func trial(u *updater.Updater, now time.Time, crashes string) (note string, back bool) {
+	var lastCrash time.Time
+	if st, err := os.Stat(crashes); err == nil && st.Size() > 0 {
+		lastCrash = st.ModTime()
+	}
+	bad, err := u.StartTrial(now, lastCrash)
 	switch {
 	case err != nil:
 		return "Update: " + err.Error(), false
 	case bad != "":
-		return fmt.Sprintf("Version %s did not start %d times, back to the previous version", bad[:7], updater.TrialStarts+1), true
+		return fmt.Sprintf("Version %s failed %d starts (it ended before it was ready or crashed soon after), back to the previous version",
+			bad[:7], updater.TrialStarts+1), true
+	}
+	if u.Disabled() == "" && updater.OnTrial(u.Root) {
+		recordCrashes(crashes)
 	}
 	return "", false
+}
+
+// crashFile receives the daemon's crash reports, next to its log.
+func crashFile() string { return filepath.Join(platform.StateDir(), "crash.log") }
+
+// recordCrashes sends a crash report of this program to path too (runtime/debug.SetCrashOutput).
+func recordCrashes(path string) {
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	flags := os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	if st, err := os.Stat(path); err == nil && st.Size() > 1<<20 {
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(path, flags, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_ = debug.SetCrashOutput(f, debug.CrashOptions{})
 }
 
 // selftest reads config.toml as the daemon would, for the updater's test of a new version

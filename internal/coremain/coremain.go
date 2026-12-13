@@ -51,7 +51,8 @@ type Options struct {
 	// (updater.StartTrial). note goes to the log; back means the previous version is in
 	// place again and Run ends with ErrRestart.
 	Trial func() (note string, back bool)
-	// Started runs once the daemon serves its ports.
+	// Started runs once the daemon is ready: its ports are open, or another account of this
+	// computer holds the status port.
 	Started func()
 	// Release, when set, receives a function that stops the daemon and frees the lock and
 	// the ports at once, while the daemon may still be ending (a tunnel slow to say goodbye).

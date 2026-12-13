@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,7 @@ func (f *fixture) install() {
 func (f *fixture) startsUntilRollback(u *Updater, now time.Time) int {
 	f.t.Helper()
 	for i := 1; i <= 10; i++ {
-		back, err := u.StartTrial(now.Add(time.Duration(i) * 10 * time.Second))
+		back, err := u.StartTrial(now.Add(time.Duration(i)*10*time.Second), time.Time{})
 		if err != nil {
 			f.t.Fatal(err)
 		}
@@ -159,7 +160,7 @@ func TestAWorkingVersionEndsTheTrial(t *testing.T) {
 	f.install()
 	u := f.started(commitB)
 	for i := 0; i < TrialStarts; i++ {
-		if back, err := u.StartTrial(time.Now()); back != "" || err != nil {
+		if back, err := u.StartTrial(time.Now(), time.Time{}); back != "" || err != nil {
 			t.Fatal(back, err)
 		}
 		// The old program's updater (another start) leaves another version's trial alone.
@@ -170,7 +171,7 @@ func TestAWorkingVersionEndsTheTrial(t *testing.T) {
 		t.Fatal("trial still on, or the copy is gone")
 	}
 	for i := 0; i < 2*TrialStarts; i++ {
-		if back, err := u.StartTrial(time.Now()); back != "" || err != nil {
+		if back, err := u.StartTrial(time.Now(), time.Time{}); back != "" || err != nil {
 			t.Fatal(back, err)
 		}
 	}
@@ -202,7 +203,7 @@ func TestTrialDecision(t *testing.T) {
 			if err := u.writeTrial(&tc.trial); err != nil {
 				t.Fatal(err)
 			}
-			back, err := u.StartTrial(now)
+			back, err := u.StartTrial(now, time.Time{})
 			if err != nil || (back != "") != tc.back {
 				t.Fatal(back, err)
 			}
@@ -226,7 +227,7 @@ func TestNoCopyNoRollback(t *testing.T) {
 	if err := u.writeTrial(&trial{Commit: commitB, Starts: TrialStarts, Since: time.Now().Unix()}); err != nil {
 		t.Fatal(err)
 	}
-	if back, err := u.StartTrial(time.Now()); back != "" || err == nil {
+	if back, err := u.StartTrial(time.Now(), time.Time{}); back != "" || err == nil {
 		t.Fatal(back, err)
 	}
 	if exists(filepath.Join(f.root, TrialFile)) || read(t, filepath.Join(f.root, "bin", "uni-vpn-core")) != "new core" {
@@ -243,7 +244,7 @@ func TestTrialOnlyForAnInstallation(t *testing.T) {
 	if err := u.writeTrial(&trial{Commit: commitB, Starts: 9, Since: time.Now().Unix()}); err != nil {
 		t.Fatal(err)
 	}
-	if back, err := u.StartTrial(time.Now()); back != "" || err != nil {
+	if back, err := u.StartTrial(time.Now(), time.Time{}); back != "" || err != nil {
 		t.Fatal(back, err)
 	}
 	if read(t, filepath.Join(f.root, "bin", "uni-vpn-core")) != "new core" {
@@ -284,5 +285,156 @@ func TestAPackageVersionThatWentBackIsSkipped(t *testing.T) {
 	write(t, filepath.Join(f.root, SkipFile), commitB+"\n")
 	if commit, err := f.u.FromPackage(context.Background(), dir, "0.1.9"); commit != "" || err == nil {
 		t.Fatal(commit, err)
+	}
+}
+
+// A good release that got ready and was stopped (Repair, logout, a service restart, also by
+// taskkill on Windows) four times within ten minutes stays: only starts that never got ready
+// or crashed after it count.
+func TestStopsAfterReadyDoNotCount(t *testing.T) {
+	f := newFixture(t, makeZip(t, coreZip...))
+	f.install()
+	y := f.started(commitB)
+	start := time.Now()
+	for i := 0; i < 2*(TrialStarts+1); i++ {
+		now := start.Add(time.Duration(i) * 40 * time.Second)
+		if back, err := y.StartTrial(now, time.Time{}); back != "" || err != nil {
+			t.Fatal(i, back, err)
+		}
+		y.TrialReady(now.Add(time.Second))
+		// stopped after 30 s, before TrialSettle: EndTrial never ran
+	}
+	if read(t, filepath.Join(f.root, "bin", "uni-vpn-core")) != "new core" || f.u.Skipped() != "" {
+		t.Fatal("a good release went back")
+	}
+	if exists(filepath.Join(f.root, TrialFile)) {
+		t.Fatal("trial still on")
+	}
+}
+
+// A version that serves its ports and then crashes (sync, the first tick) still goes back.
+func TestCrashesAfterReadyCount(t *testing.T) {
+	f := newFixture(t, makeZip(t, coreZip...))
+	f.install()
+	y := f.started(commitB)
+	start := time.Now()
+	var crash time.Time
+	for i := 1; i <= TrialStarts+1; i++ {
+		now := start.Add(time.Duration(i) * 20 * time.Second)
+		back, err := y.StartTrial(now, crash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if back != "" {
+			if i != TrialStarts+1 || back != commitB {
+				t.Fatal(i, back)
+			}
+			break
+		}
+		y.TrialReady(now.Add(time.Second))
+		crash = now.Add(10 * time.Second)
+	}
+	if read(t, filepath.Join(f.root, "bin", "uni-vpn-core")) != "old core" || f.u.Skipped() != commitB {
+		t.Fatal("no rollback")
+	}
+}
+
+// A run that got ready and then crashed counts; the next stop after ready ends the trial.
+func TestTrialReadyDecision(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name  string
+		trial trial
+		crash time.Time
+		left  *trial
+	}{
+		{"ready, stopped", trial{Commit: commitB, Starts: 3, Since: now.Unix() - 60, Ready: now.Unix() - 30}, time.Time{}, nil},
+		{"ready, crash before it", trial{Commit: commitB, Starts: 3, Since: now.Unix() - 60, Ready: now.Unix() - 30}, now.Add(-40 * time.Second), nil},
+		{"ready, crashed", trial{Commit: commitB, Starts: 2, Since: now.Unix() - 60, Ready: now.Unix() - 30}, now.Add(-30 * time.Second),
+			&trial{Commit: commitB, Starts: 3, Since: now.Unix() - 60}},
+		{"never ready", trial{Commit: commitB, Starts: 2, Since: now.Unix() - 60}, time.Time{}, &trial{Commit: commitB, Starts: 3, Since: now.Unix() - 60}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, makeZip(t, coreZip...))
+			f.install()
+			u := f.started(commitB)
+			if err := u.writeTrial(&tc.trial); err != nil {
+				t.Fatal(err)
+			}
+			if back, err := u.StartTrial(now, tc.crash); back != "" || err != nil {
+				t.Fatal(back, err)
+			}
+			got, err := u.readTrial()
+			if tc.left == nil && err == nil || tc.left != nil && (err != nil || *got != *tc.left) {
+				t.Fatalf("trial afterwards: %+v %v", got, err)
+			}
+		})
+	}
+	// Ready is recorded only for a trial of the running version.
+	f := newFixture(t, makeZip(t, coreZip...))
+	f.install()
+	f.u.TrialReady(now)
+	if got, err := f.u.readTrial(); err != nil || got.Ready != 0 {
+		t.Fatal(got, err)
+	}
+	f.started(commitB).TrialReady(now)
+	if got, err := f.u.readTrial(); err != nil || got.Ready != now.Unix() {
+		t.Fatal(got, err)
+	}
+}
+
+// A version prepared before another start went back from it is not installed: on Windows
+// every account's daemon updates the same folder.
+func TestAPendingUpdateThatWentBackIsNotInstalled(t *testing.T) {
+	f := newFixture(t, makeZip(t, coreZip...))
+	other := f.started(commitA)
+	if c, err := other.Check(context.Background()); err != nil || c != commitB {
+		t.Fatal(c, err)
+	}
+	f.install()
+	f.startsUntilRollback(f.started(commitB), time.Now())
+	if f.u.Skipped() != commitB || read(t, filepath.Join(f.root, "bin", "uni-vpn-core")) != "old core" {
+		t.Fatal("no rollback")
+	}
+	if _, err := other.Apply(); err == nil || !strings.Contains(err.Error(), "did not start") {
+		t.Fatal("installed again:", err)
+	}
+	if read(t, filepath.Join(f.root, "bin", "uni-vpn-core")) != "old core" || exists(filepath.Join(f.root, TrialFile)) {
+		t.Fatal("the skipped version is back")
+	}
+}
+
+// An account that cannot write the installation does not take part in the trial, silently.
+func TestATrialThisAccountCannotWriteIsLeftAlone(t *testing.T) {
+	f := newFixture(t, makeZip(t, coreZip...))
+	f.install()
+	u := f.started(commitB)
+	writeFile = func(name string, _ []byte, _ os.FileMode) error {
+		return &os.PathError{Op: "open", Path: name, Err: os.ErrPermission}
+	}
+	defer func() { writeFile = os.WriteFile }()
+	for i := 0; i < 2; i++ {
+		if back, err := u.StartTrial(time.Now(), time.Time{}); back != "" || err != nil {
+			t.Fatal(back, err)
+		}
+	}
+	if got, err := u.readTrial(); err != nil || got.Starts != 0 {
+		t.Fatal(got, err)
+	}
+}
+
+// Going back removes the folders of an app the update added, not only its files.
+func TestGoingBackRemovesAddedFolders(t *testing.T) {
+	f := newFixture(t, makeZip(t, append(slices.Clone(coreZip),
+		file{name: "desktop/Uni VPN.app/Contents/MacOS/Uni VPN", body: "app", mode: 0o755},
+		file{name: "desktop/Uni VPN.app/Contents/Info.plist", body: "plist"})...))
+	write(t, filepath.Join(f.root, "bin", "keep", "x"), "x")
+	f.install()
+	f.startsUntilRollback(f.started(commitB), time.Now())
+	if exists(filepath.Join(f.root, "desktop")) {
+		t.Fatal("hollow app left behind")
+	}
+	if !exists(filepath.Join(f.root, "bin", "keep", "x")) {
+		t.Fatal("removed too much")
 	}
 }

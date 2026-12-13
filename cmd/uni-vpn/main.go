@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -124,9 +125,12 @@ func cmdDaemon(configArg string) int {
 	u := updater.New(daemon.Commit)
 	ran := make(chan struct{})
 	defer close(ran)
+	var ready atomic.Bool
 	err := coremain.Run(ctx, coremain.Options{ConfigArg: configArg, APIToken: apiToken,
-		Trial: func() (string, bool) { return trial(u, time.Now()) },
+		Trial: func() (string, bool) { return trial(u, time.Now(), crashFile()) },
 		Started: func() {
+			ready.Store(true)
+			u.TrialReady(time.Now())
 			select {
 			case <-time.After(updater.TrialSettle):
 				u.EndTrial()
@@ -161,6 +165,9 @@ func cmdDaemon(configArg string) int {
 	var logged *coremain.LoggedError
 	switch {
 	case err == nil:
+		if ready.Load() {
+			u.EndTrial() // stopped after it got ready: the version runs
+		}
 		return 0
 	case errors.Is(err, coremain.ErrRestart):
 		return restart(exe)
