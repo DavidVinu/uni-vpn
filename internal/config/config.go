@@ -456,6 +456,9 @@ func Load(path string) (*Config, error) {
 	}
 	profile, ok := unis.Get(university.(string))
 	if !ok {
+		profile, ok = unis.Retired(university.(string))
+	}
+	if !ok {
 		return nil, &ConfigError{fmt.Sprintf("unknown university '%s', see uni_vpn/universities.json", university),
 			lineOfKey(text, "university", "")}
 	}

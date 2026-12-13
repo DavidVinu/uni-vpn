@@ -538,3 +538,20 @@ func TestEditsKeepTheFileMode(t *testing.T) {
 		t.Fatal("left behind:", entries)
 	}
 }
+
+// TD-3: universities taken off the list (2026-10-19) load as "other" with their old fields; the
+// file's own values win.
+func TestRetiredUniversityLoadsAsOther(t *testing.T) {
+	cfg := load(t, write(t, "university = \"tu-dresden\"\nuser = \"ab12cdef\"\n"))
+	if cfg.University != "other" || cfg.UniversityName != "TU Dresden" || cfg.Host != "vpn2.zih.tu-dresden.de" ||
+		cfg.Authgroup != "A-Tunnel-TU-Networks" || cfg.UsernameSuffix != "@tu-dresden.de" || cfg.MFA != "none" {
+		t.Errorf("cfg = %+v", cfg)
+	}
+	cfg = load(t, write(t, "university = \"fau\"\nuser = \"ab12cdef\"\nhost = \"vpn.example.org\"\nauthgroup = \"Staff\"\n"))
+	if cfg.University != "other" || cfg.Host != "vpn.example.org" || cfg.Authgroup != "Staff" || cfg.UsernameSuffix != "" {
+		t.Errorf("cfg = %+v", cfg)
+	}
+	if _, err := Load(write(t, "university = \"nowhere\"\nuser = \"ab12cdef\"\n")); err == nil {
+		t.Error("an unknown university loads")
+	}
+}

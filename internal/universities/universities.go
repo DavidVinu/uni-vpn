@@ -439,6 +439,25 @@ func Registry() []Profile {
 	return registry
 }
 
+// retired are universities taken off the list, with the fields their entry had. A config.toml
+// that still names one loads as "other" with these fields, so its student is not stuck.
+var retired = map[string]Profile{
+	"fau":        retiredProfile("Friedrich-Alexander University Erlangen-Nuremberg", "vpn.fau.de", "", ""), // 2026-10-19
+	"tu-dresden": retiredProfile("TU Dresden", "vpn2.zih.tu-dresden.de", "A-Tunnel-TU-Networks", "@tu-dresden.de"),
+}
+
+func retiredProfile(name, host, authgroup, suffix string) Profile {
+	p := newProfile(OtherID, name)
+	p.Host, p.Authgroup, p.UsernameSuffix = host, authgroup, suffix
+	return p
+}
+
+// Retired returns the "other" profile for a university taken off the list.
+func Retired(uid string) (Profile, bool) {
+	p, ok := retired[uid]
+	return p, ok
+}
+
 // Get returns the profile for an id from config.toml; Other for "other", false if unknown.
 func Get(uid string) (Profile, bool) {
 	if uid == OtherID {

@@ -389,3 +389,15 @@ func TestHandWrittenHostIsNeverAnOption(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A retired id is no longer on the list, and loads as "other".
+func TestRetiredAreNotListed(t *testing.T) {
+	for _, id := range []string{"fau", "tu-dresden"} {
+		if _, ok := Get(id); ok {
+			t.Errorf("%s is listed again: drop it from retired", id)
+		}
+		if p, ok := Retired(id); !ok || p.ID != OtherID || p.Host == "" {
+			t.Errorf("%s: %+v %v", id, p, ok)
+		}
+	}
+}
