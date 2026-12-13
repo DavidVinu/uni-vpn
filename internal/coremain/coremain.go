@@ -94,6 +94,11 @@ func Run(ctx context.Context, o Options) error {
 	}
 	log, tail, err := logsetup.Setup(platform.LogFile(), slog.LevelInfo)
 	if err != nil {
+		if back {
+			// The previous version is in place already: it runs at the restart.
+			fmt.Fprintln(os.Stderr, note)
+			return ErrRestart
+		}
 		return err
 	}
 	closeLog := func() {
