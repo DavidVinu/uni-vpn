@@ -3,11 +3,13 @@
 package octunnel
 
 import (
+	"encoding/pem"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -219,6 +221,36 @@ func TestPushIsNeverSentAsThePassword(t *testing.T) {
 		if second != strings.Contains(all, "<secondary_password>push</secondary_password>") {
 			t.Fatalf("%v: %s", second, all)
 		}
+	}
+}
+
+// The library trusts the certificates of Options.CAFile besides the system's, like the
+// program's --cafile.
+func TestCAFileIsTrusted(t *testing.T) {
+	var mu sync.Mutex
+	asked := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked++
+		mu.Unlock()
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	_, err := Connect(Options{Host: strings.TrimPrefix(srv.URL, "https://"), User: "x", Password: []byte("y"),
+		CAFile: ca, Line: func(l string) { lines = append(lines, l) }})
+	var exit *ExitError
+	if !errors.As(err, &exit) || exit.Code != 1 {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if asked == 0 || strings.Contains(strings.ToLower(strings.Join(lines, "\n")), "certificate") {
+		t.Fatalf("%d %q", asked, lines)
 	}
 }
 

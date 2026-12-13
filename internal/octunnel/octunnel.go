@@ -224,6 +224,11 @@ func Connect(o Options) (*Session, error) {
 			return fail(1, "token")
 		}
 	}
+	if o.CAFile != "" {
+		ca := C.CString(o.CAFile)
+		C.openconnect_set_cafile(vpn, ca)
+		C.free(unsafe.Pointer(ca))
+	}
 	C.openconnect_disable_dtls(vpn)
 	C.openconnect_set_dpd(vpn, 30)
 

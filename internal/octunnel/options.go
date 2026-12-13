@@ -20,7 +20,9 @@ type Options struct {
 	// libraries built for iOS and Windows can be told (build-native.sh and build-openconnect.sh
 	// add the call), as can AuthGroup's going into the first request; elsewhere the login
 	// forms pick the group.
-	NoExternalAuth   bool
+	NoExternalAuth bool
+	// CAFile holds certificates the library trusts besides the system's, like --cafile.
+	CAFile           string
 	ReconnectTimeout int          // 60
 	Line             func(string) // every progress and form line, like openconnect's stderr
 	// Cancel, when closed, aborts a login in progress, like SIGTERM to the program.

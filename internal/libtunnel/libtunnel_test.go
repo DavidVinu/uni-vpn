@@ -9,11 +9,14 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/DavidVinu/uni-vpn/internal/certs"
 	"github.com/DavidVinu/uni-vpn/internal/octunnel"
 	"github.com/DavidVinu/uni-vpn/internal/tunnel"
 )
@@ -310,6 +313,33 @@ func TestLoginOptions(t *testing.T) {
 		}
 		if got := !tun.OTPGeneratedAt().IsZero(); got != c.otpCounted {
 			t.Errorf("%s: OTP generated %v", c.mfa, got)
+		}
+	}
+}
+
+// The library trusts internal/certs' certificates besides the system's, like the program's
+// --cafile: the same file in the token folder.
+func TestLoginOptionsCAFile(t *testing.T) {
+	for _, dir := range []string{t.TempDir(), ""} {
+		e := &fakeEngine{connect: func(octunnel.Options) (Session, error) { return nil, &octunnel.ExitError{Code: 1} }}
+		tun := newTunnel(tunnel.Config{Host: "vpn.example"}, e)
+		tun.TokenDir = dir
+		if err := tun.Start([]byte("pw"), ""); err != nil {
+			t.Fatal(err)
+		}
+		exited(t, tun)
+		got := e.opts[0].CAFile
+		if dir == "" {
+			if got != "" {
+				t.Fatal(got)
+			}
+			continue
+		}
+		if want := filepath.Join(dir, tunnel.CAFileName); got != want {
+			t.Fatalf("%q, want %q", got, want)
+		}
+		if data, err := os.ReadFile(got); err != nil || !bytes.Equal(data, certs.PEM) {
+			t.Fatal(err, len(data))
 		}
 	}
 }
