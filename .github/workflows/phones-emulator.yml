@@ -772,8 +772,9 @@ jobs:
               was = vpn_on()
               target = None
               for n in nodes(dump()):
-                  # The widget's frame (its description), not the app's icon (a text).
-                  if (n.get("content-desc") or "") == "Uni VPN" and n.get("class") == "android.widget.FrameLayout":
+                  # The widget's frame (its description, "Uni VPN, On" or "Uni VPN, Off"), not the
+                  # app's icon (a text).
+                  if (n.get("content-desc") or "").startswith("Uni VPN") and n.get("class") == "android.widget.FrameLayout":
                       target = n
               if target is None:
                   warn("widget: placed but not found on screen")
