@@ -241,6 +241,7 @@
   "phone.setup_here": "在此手机上设置",
   "phone.licenses": "开源许可",
   "phone.setup.all_set_sub": "大学网站现在会自动通过 VPN 打开。",
+  "phone.setup.not_connected_sub": "打开大学网站时，Uni VPN 会自动连接。",
   "phone.setup.generic_step.1": "打开你所在大学的{portal}，为这部手机添加一个新的验证码生成器。",
   "phone.setup.generic_step.2": "扫描显示的二维码，或复制以 otpauth:// 开头的那一行。",
   "phone.msg.totp_rejected": "一次性验证码未被接受。请检查手机时间是否正确，或重新输入设置密钥。",

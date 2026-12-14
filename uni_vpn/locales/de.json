@@ -241,6 +241,7 @@
   "phone.setup_here": "Auf diesem Handy einrichten",
   "phone.licenses": "Open-Source-Lizenzen",
   "phone.setup.all_set_sub": "Uni-Websites öffnen sich jetzt von selbst über das VPN.",
+  "phone.setup.not_connected_sub": "Uni VPN verbindet sich von selbst, wenn du eine Uni-Website öffnest.",
   "phone.setup.generic_step.1": "Öffne die {portal} deiner Universität und füge einen neuen Codegenerator für dieses Handy hinzu.",
   "phone.setup.generic_step.2": "Scanne den angezeigten QR-Code oder kopiere die Zeile, die mit otpauth:// beginnt.",
   "phone.msg.totp_rejected": "Der Einmalcode wurde nicht akzeptiert. Prüfe, ob die Uhr des Handys stimmt, oder gib den Einrichtungsschlüssel erneut ein.",

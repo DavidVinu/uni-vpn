@@ -241,6 +241,7 @@
   "phone.setup_here": "Configurer sur ce téléphone",
   "phone.licenses": "Licences open source",
   "phone.setup.all_set_sub": "Les sites de l’université s’ouvrent désormais tout seuls via le VPN.",
+  "phone.setup.not_connected_sub": "Uni VPN se connecte tout seul quand vous ouvrez un site de l’université.",
   "phone.setup.generic_step.1": "Ouvrez la {portal} de votre université et ajoutez un nouveau générateur de codes pour ce téléphone.",
   "phone.setup.generic_step.2": "Scannez le code QR affiché, ou copiez la ligne qui commence par otpauth://.",
   "phone.msg.totp_rejected": "Le code à usage unique n’a pas été accepté. Vérifiez que l’heure du téléphone est juste, ou saisissez à nouveau la clé de configuration.",

@@ -223,6 +223,7 @@
   "phone.setup_here": "Set up on this phone",
   "phone.licenses": "Open source licenses",
   "phone.setup.all_set_sub": "University websites now open through the VPN by themselves.",
+  "phone.setup.not_connected_sub": "Uni VPN connects by itself when you open a university website.",
   "phone.setup.generic_step.1": "Open your university's {portal} and add a new code generator for this phone.",
   "phone.setup.generic_step.2": "Scan the QR code it shows, or copy the line starting with otpauth://.",
   "phone.msg.totp_rejected": "The one-time code was not accepted. Check that the phone's clock is right, or enter the setup key again.",

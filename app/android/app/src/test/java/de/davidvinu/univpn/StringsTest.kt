@@ -12,8 +12,8 @@ class StringsTest {
          "catalogs": {
            "en": {"look.idle": "Not connected", "msg.not_running": "Restart the computer",
                   "phone.msg.not_running": "Open the app again", "setup.step": "Step {n} of {total}",
-                  "app.lines": "{lines}", "msg.x": "Line {line}"},
-           "de": {"look.idle": "Nicht verbunden"},
+                  "app.lines": "{lines}", "msg.x": "Line {line}", "msg.connect_failed": "Could not connect"},
+           "de": {"look.idle": "Nicht verbunden", "msg.connect_failed": "Keine Verbindung"},
            "zh-Hans": {"look.idle": "未连接"},
            "zh-Hant": {"look.idle": "未連線"}}}
         """,
@@ -44,5 +44,13 @@ class StringsTest {
         val message = JSONObject("""{"key": "app.lines", "args": {"lines": [{"key": "msg.x", "args": {"line": 3}}, "plain"]}}""")
         assertEquals("Line 3\nplain", s.t(message))
         assertEquals("fallback", s.message("fallback", null))
+    }
+
+    @Test
+    fun lastErrorInTheUsersLanguage() {
+        val s = Strings(locales, "de", emptyList())
+        assertEquals("Keine Verbindung", s.fromEnglish("Could not connect"))
+        assertEquals("Not connected", s.fromEnglish("Not connected")) // not a msg key
+        assertEquals("Something else", s.fromEnglish("Something else"))
     }
 }

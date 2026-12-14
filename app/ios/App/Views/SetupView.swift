@@ -104,12 +104,12 @@ struct SetupView: View {
             // in the page: FitPage holds two copies of it, and a change that stops it fitting
             // would land in the other copy, which has no old value to compare.
             FitPage { ConnectingPage(model: model, setup: setup) }
-                .onChange(of: ConnectingPage.text(model)) { _, new in announce(new) }
+                .onChange(of: ConnectingPage.text(model, setup)) { _, new in announce(new) }
         case .done:
             // Said when it comes up by itself (connected, a pairing code, the one code), like the
             // page's focus on its heading.
             FitPage { DonePage(model: model) }
-                .onAppear { announce(model.t("setup.all_set")) }
+                .onAppear { announce(model.t(setup.notConnected ? "look.idle" : "setup.all_set")) }
         }
     }
 }
@@ -353,33 +353,56 @@ private struct ConnectingPage: View {
     let model: AppModel
     let setup: SetupState
 
-    static func stuck(_ model: AppModel) -> Bool {
+    /// A click's tries are over and nothing tries any more: why, and the tap to try again.
+    static func over(_ model: AppModel, _ setup: SetupState) -> Bool {
+        guard let sentAt = setup.sentAt else { return false }
         let status = model.status ?? JSON([:])
-        let state = status.string("state")
-        return ["offline", "blocked", "error"].contains(state) || state == "idle" && status.bool("tries_over")
+        return status.string("state") == "idle" && status.bool("tries_over") && Date().timeIntervalSince(sentAt) > 1.5
     }
 
-    /// Why it waits, or that it tests the connection.
-    static func text(_ model: AppModel) -> String {
+    static func stuck(_ model: AppModel, _ setup: SetupState) -> Bool {
+        let state = (model.status ?? JSON([:])).string("state")
+        return ["offline", "blocked", "error"].contains(state) || over(model, setup)
+    }
+
+    /// Why it waits, or that it tests the connection. Once the tries are over, why they failed.
+    static func text(_ model: AppModel, _ setup: SetupState) -> String {
         let status = model.status ?? JSON([:])
-        return stuck(model) || status.string("message_id") == "waiting_for_code"
+        let last = status.object("last_error")?.string("message") ?? ""
+        if over(model, setup) && !last.isEmpty { return model.strings.fromEnglish(last) }
+        return stuck(model, setup) || status.string("message_id") == "waiting_for_code"
             ? model.strings.message(status.string("message"), status.object("message_t"))
             : model.t("setup.waiting")
     }
 
     var body: some View {
-        let stuck = Self.stuck(model)
+        let over = Self.over(model, setup)
+        let stuck = Self.stuck(model, setup)
         VStack(spacing: 16) {
             Spacer()
-            ProgressView().controlSize(.large)
-            Text(model.t("look.connecting")).font(.title2.weight(.semibold))
-            Text(Self.text(model))
+            if !over {
+                ProgressView().controlSize(.large)
+            }
+            Text(model.t(over ? "look.idle" : "look.connecting")).font(.title2.weight(.semibold))
+            Text(Self.text(model, setup))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
+            if over {
+                Button(model.t("main.try_again")) {
+                    setup.sentAt = Date()
+                    Task { _ = await model.post("/api/connect") }
+                }
+                .buttonStyle(.borderedProminent)
+            }
             if stuck && setup.sentAt != nil {
                 Button(model.t("setup.finish")) {
                     setup.sentAt = nil
-                    if model.changingAccount { model.finishSetup() } else { setup.go(.done) }
+                    if model.changingAccount {
+                        model.finishSetup()
+                    } else {
+                        setup.go(.done)
+                        setup.notConnected = true
+                    }
                 }
             }
             Spacer()
@@ -395,13 +418,17 @@ private struct DonePage: View {
 
     var body: some View {
         let hasDomains = !(model.status?.strings("domains").isEmpty ?? true)
+        // Finish while nothing connected (the tries are over): not "All set".
+        let notConnected = model.setup.notConnected
         VStack(spacing: 16) {
             Spacer()
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 72))
-                .foregroundStyle(.green)
-            Text(model.t("setup.all_set")).font(.title.weight(.bold))
-            Text(model.t(hasDomains ? "setup.all_set_sub" : "setup.all_set_no_domains"))
+            if !notConnected {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 72))
+                    .foregroundStyle(.green)
+            }
+            Text(model.t(notConnected ? "look.idle" : "setup.all_set")).font(.title.weight(.bold))
+            Text(model.t(!hasDomains ? "setup.all_set_no_domains" : notConnected ? "setup.not_connected_sub" : "setup.all_set_sub"))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
             // Settings another device has that could not be used here (SetupState.enterCode).

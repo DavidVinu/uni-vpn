@@ -54,6 +54,8 @@ final class SetupState {
     private(set) var sending = false
     /// When setup was accepted and the first sign-in started; nil while none is awaited.
     var sentAt: Date?
+    /// Finish was tapped while nothing connected: the last page does not say "All set".
+    var notConnected = false
 
     /// For the bindings below; set by prepare.
     @ObservationIgnored private weak var model: AppModel?
@@ -185,6 +187,7 @@ final class SetupState {
 
     func go(_ next: Step) {
         error = nil
+        notConnected = false
         step = next
     }
 
