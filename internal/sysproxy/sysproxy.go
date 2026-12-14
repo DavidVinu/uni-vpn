@@ -488,8 +488,8 @@ func (s *System) Refresh(httpPort int) {
 
 // Cover gives our rule to macOS network services added since the install (a dock's Ethernet,
 // an iPhone over USB): each service has its own setting, and the browsers follow the one in
-// use. Only while another service uses our rule, and only services without an automatic proxy,
-// each backed up first when the backup does not know it, so that uninstalling turns it off again.
+// use. Only while another service uses our rule, and only services without an automatic proxy
+// in use, each backed up first when the backup does not know it, so that uninstalling turns it off again.
 // Our rule switched off (the uni-vpn of another account waits for the port, Withdraw) is
 // switched on again, while this account's install has its backup. On Linux the session files
 // get our lines while the rule is ours (installed by an earlier version). Errors are ignored.
@@ -535,7 +535,9 @@ func (s *System) Cover(httpPort int, backup string) {
 		}
 		return
 	}
-	unset := func(svc Service) bool { return !svc.Enabled && svc.URL == "" }
+	// Unset, or another tool's address switched off (Clash Verge Rev leaves its own so): not in
+	// use. Ours switched off stays (another account's Withdraw, or the user's).
+	unset := func(svc Service) bool { return !svc.Enabled && (svc.URL == "" || !LooksOurs(svc.URL)) }
 	backUpNew(backup, now, httpPort, unset)
 	// Known services emptied since the install get the rule again too: installing a network
 	// profile (eduroam's) replaces a service's proxy settings and drops our address with them.

@@ -968,6 +968,31 @@ func TestMacCoverGivesNewServicesTheRule(t *testing.T) {
 	}
 }
 
+// UC-1: another tool's address switched off (Clash Verge Rev leaves its own so) is not in use:
+// the service gets our rule, a new one backed up with that address first. An enabled one stays.
+func TestMacCoverReplacesAnAddressSwitchedOff(t *testing.T) {
+	backup := tempBackup(t, "b.json")
+	os.WriteFile(backup, []byte(`{"services": {"Wi-Fi": {"url": "", "enabled": false}, "Ethernet": {"url": "", "enabled": false}}}`), 0o600)
+	ours := "http://127.0.0.1:1081/proxy.pac?v=7"
+	clash := "http://127.0.0.1:33331/commands/pac"
+	r := &runner{answers: []answer{
+		{"networksetup -listallnetworkservices", 0, "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\nEthernet\niPhone USB\nWork\n"},
+		{"networksetup -getautoproxyurl Wi-Fi", 0, "URL: " + clash + "\nEnabled: No\n"},
+		{"networksetup -getautoproxyurl Ethernet", 0, "URL: " + ours + "\nEnabled: Yes\n"},
+		{"networksetup -getautoproxyurl iPhone USB", 0, "URL: " + clash + "\nEnabled: No\n"},
+		{"networksetup -getautoproxyurl Work", 0, "URL: http://corp/wpad.dat\nEnabled: Yes\n"},
+	}}
+	mac(r).Cover(1081, backup)
+	if !r.called("networksetup", "-setautoproxyurl", "Wi-Fi", ours) || !r.called("networksetup", "-setautoproxyurl", "iPhone USB", ours) ||
+		r.called("networksetup", "-setautoproxyurl", "Work", ours) {
+		t.Fatal(r.calls)
+	}
+	if got := readBackup(t, backup); !strings.Contains(got, `"iPhone USB": {"url": "`+clash+`", "enabled": false}`) ||
+		!strings.Contains(got, `"Wi-Fi": {"url": "", "enabled": false}`) || strings.Contains(got, "Work") {
+		t.Fatal(got)
+	}
+}
+
 // Repair or the installer again sets our rule on every service: services added since the
 // first install are backed up too (off where they already had our rule), so uninstalling
 // restores them as well.

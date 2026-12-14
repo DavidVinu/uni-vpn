@@ -181,9 +181,10 @@ func (g *Guard) ours(url string) bool {
 	return false
 }
 
-// commands sets the rule to d: on, every enabled service whose rule is ours or unset gets our
-// address; off, every service with our rule on gets it switched off. A setting that is not
-// ours is never touched.
+// commands sets the rule to d: on, every enabled service whose rule is ours, unset or switched
+// off gets our address; off, every service with our rule on gets it switched off. A setting
+// that is not ours and on is never touched. Another tool's address switched off (Clash Verge
+// Rev leaves its own so) is no setting in use.
 func (g *Guard) commands(snap *sysproxy.Snapshot, d decision) [][]string {
 	url := sysproxy.PacURLVersion(d.port, d.version)
 	var cmds [][]string
@@ -191,7 +192,7 @@ func (g *Guard) commands(snap *sysproxy.Snapshot, d decision) [][]string {
 		ours := g.ours(svc.URL)
 		switch {
 		case d.on && svc.Enabled && svc.URL == url:
-		case d.on && (svc.URL == "" || ours):
+		case d.on && (svc.URL == "" || ours || !svc.Enabled):
 			cmds = append(cmds, []string{"networksetup", "-setautoproxyurl", svc.Name, url})
 		case !d.on && svc.Enabled && ours:
 			cmds = append(cmds, []string{"networksetup", "-setautoproxystate", svc.Name, "off"})

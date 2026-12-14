@@ -20,8 +20,8 @@ const GuardSocket = "/var/run/de.davidvinu.uni-vpn.guard.sock"
 // GuardVersion is what the guard does: raise it with every change to internal/guard, so that
 // setup and Repair put the newer guard in place (it comes only with the .pkg or an
 // administrator's password, never with the automatic updates) and a standard account asks for
-// Repair until then (daemon Unguarded).
-const GuardVersion = 1
+// Repair until then (daemon Unguarded). 2: another tool's address switched off gets ours.
+const GuardVersion = 2
 
 // GuardClient sends one request to the guard and returns its answer ("on V", "off", "held").
 type GuardClient func(request string) (string, error)

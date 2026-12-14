@@ -148,6 +148,29 @@ func TestTheRuleIsOnForTheAccountAtTheScreenOnly(t *testing.T) {
 	}
 }
 
+// UC-1: a tool that leaves its own address switched off (Clash Verge Rev, in its "system
+// proxy" mode) gets ours back at the next look; an enabled one stays.
+func TestAnAddressSwitchedOffIsNotKept(t *testing.T) {
+	m := newMac("Wi-Fi", "", "Work", "http://proxy.example/pac")
+	m.console, m.listeners[1081] = student, student
+	g := New(m.world(), nil)
+	g.Handle(student, "want 1081")
+	m.run([]string{"networksetup", "-setautoproxyurl", "Wi-Fi", "http://127.0.0.1:33331/commands/pac"}, 0)
+	m.run([]string{"networksetup", "-setautoproxystate", "Wi-Fi", "off"}, 0)
+	m.now = m.now.Add(Every)
+	g.Look()
+	if m.state("Wi-Fi") != ours || m.state("Work") != "http://proxy.example/pac" {
+		t.Fatal(m.services["Wi-Fi"], m.services["Work"])
+	}
+	// Off for nobody: the switched-off address is not ours, it stays.
+	m.run([]string{"networksetup", "-setautoproxyurl", "Wi-Fi", "http://127.0.0.1:33331/commands/pac"}, 0)
+	m.run([]string{"networksetup", "-setautoproxystate", "Wi-Fi", "off"}, 0)
+	g.Handle(student, "unwant")
+	if m.state("Wi-Fi") != "off:http://127.0.0.1:33331/commands/pac" {
+		t.Fatal(m.services["Wi-Fi"])
+	}
+}
+
 // SV-1: another account's program takes the port (the student's core is not running): the
 // rule goes off at the next look, whoever the student is, and the student hears "held".
 func TestAnotherAccountsProgramOnThePortSwitchesTheRuleOff(t *testing.T) {
