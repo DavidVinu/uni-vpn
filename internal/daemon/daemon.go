@@ -767,7 +767,6 @@ func (d *Daemon) Status() (pyjson.Object, error) {
 		"repairing", d.repairingLocked(),
 		// A connect loop is running (also while retrying in offline, blocked or error).
 		"busy", d.loopRunning,
-		"tries_over", d.triesOver && !d.loopRunning,
 		"error_kind", nullable(d.errorKindLocked()),
 		"platform", platformName(),
 		"elevated", elevated,
@@ -780,6 +779,8 @@ func (d *Daemon) Status() (pyjson.Object, error) {
 		"authgroup", cfg.Authgroup,
 		// The app windows show the page only when this is the id in the instance file.
 		"instance", d.instance,
+		// A click's tries are over: the setup screens wait for the next click.
+		"tries_over", d.triesOver && !d.loopRunning,
 	), nil
 }
 
