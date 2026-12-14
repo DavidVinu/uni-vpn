@@ -228,31 +228,31 @@ type Daemon struct {
 	lastOTPStep   int64
 	hasOTPStep    bool
 	pausedByCisco bool
+	tun           Tunnel
+	secretsGen    int
+	switching     bool // completeSetup: the new account's secrets go in before its gateway
+	accountGen    int
+	setupMu       sync.Mutex // one completeSetup at a time: switching and the user it puts back are its own
+	disconnects   int
+	changed       chan struct{}
+	wake          chan struct{}
+	wakeSet       bool
+	loopRunning   bool
+	loopCancel    context.CancelFunc
+	loopDone      chan struct{}
+	repairProc    Process
+	reinstall     bool // Repair said reinstall_needed: it stays until the service restarts
+	removing      bool // the app was removed and this program removes itself: no update now
+	http          *httpapi.Server
+	httpWaiting   *httpapi.Server // its port was taken at the start; the ticker tries again
+	heldByOther   bool            // portHeld found another account's program on that port
+	ruleRefused   string          // installRule's last refusal, "" after it worked
 	// resuming: the tunnel asked after a wake to reconnect with its session's cookie, until it
 	// reports back.
 	resuming Tunnel
 	// quietStop: the tunnel ends without the user's click (a wake): "Not connected", not
 	// "Disconnected".
-	quietStop   bool
-	tun         Tunnel
-	secretsGen  int
-	switching   bool // completeSetup: the new account's secrets go in before its gateway
-	accountGen  int
-	setupMu     sync.Mutex // one completeSetup at a time: switching and the user it puts back are its own
-	disconnects int
-	changed     chan struct{}
-	wake        chan struct{}
-	wakeSet     bool
-	loopRunning bool
-	loopCancel  context.CancelFunc
-	loopDone    chan struct{}
-	repairProc  Process
-	reinstall   bool // Repair said reinstall_needed: it stays until the service restarts
-	removing    bool // the app was removed and this program removes itself: no update now
-	http        *httpapi.Server
-	httpWaiting *httpapi.Server // its port was taken at the start; the ticker tries again
-	heldByOther bool            // portHeld found another account's program on that port
-	ruleRefused string          // installRule's last refusal, "" after it worked
+	quietStop bool
 	// socksTaken: another program holds the SOCKS port, so the rule sends everything directly
 	// (whatever listens there would get the browser's connections).
 	socksTaken bool
@@ -2342,7 +2342,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		d.set(Connecting, messages.Connecting)
 		tun, err := d.opts.TunnelFactory()
 		if err == nil {
-			d.tun = tun
+			d.tun, d.quietStop = tun, false
 			d.unlocked(func() { err = tun.Start(password, secret) })
 		}
 		if err != nil {
