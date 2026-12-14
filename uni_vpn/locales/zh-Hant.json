@@ -238,6 +238,7 @@
   "uni.ugr.mfa.2": "擷取 QR 碼的螢幕截圖（{shot}），拖到這裡或貼上。也用手機上的 App 掃描它。{secret}",
   "uni.w-hs.mfa.1": "開啟{portal}，登入時不要加 @w-hs.de；如果你已經有令牌，請輸入它產生的驗證碼。按左側的「Token ausrollen」，然後再按下方的「Token ausrollen」（不要按「Neuen Token ausrollen」）。",
   "uni.w-hs.mfa.2": "擷取 QR 碼的螢幕截圖（{shot}），拖到這裡或貼上。也用手機上的 App 掃描它。{secret}",
+  "phone.on": "已開啟",
   "phone.off": "已關閉",
   "phone.edit_websites": "新增網站",
   "phone.scan_qr": "掃描 QR 碼",

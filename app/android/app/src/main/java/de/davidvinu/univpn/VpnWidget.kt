@@ -24,7 +24,8 @@ class VpnWidget : AppWidgetProvider() {
         }
 
         private fun views(context: Context): RemoteViews {
-            val layout = if (UniVpnService.isOn.value) R.layout.widget_on else R.layout.widget_off
+            val on = UniVpnService.isOn.value
+            val layout = if (on) R.layout.widget_on else R.layout.widget_off
             // An activity, not a broadcast: Android lets a tap on a widget start one, and from
             // there the VPN service may start (ToggleActivity).
             val tap = PendingIntent.getActivity(
@@ -34,6 +35,9 @@ class VpnWidget : AppWidgetProvider() {
             )
             return RemoteViews(context.packageName, layout).apply {
                 setOnClickPendingIntent(android.R.id.background, tap)
+                // TalkBack hears the state too, which the colour alone shows (the tile has its own).
+                val state = context.getString(if (on) R.string.on else R.string.off)
+                setContentDescription(android.R.id.background, context.getString(R.string.app_name) + ", " + state)
             }
         }
     }

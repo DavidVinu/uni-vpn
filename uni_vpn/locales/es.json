@@ -238,6 +238,7 @@
   "uni.ugr.mfa.2": "Haz una captura del código QR ({shot}) y arrástrala o pégala aquí. Escanéalo también con la app de tu móvil.{secret}",
   "uni.w-hs.mfa.1": "Abre la {portal} e inicia sesión sin @w-hs.de; si ya tienes un token, escribe un código de ese token. Pulsa «Token ausrollen» a la izquierda y luego otra vez «Token ausrollen» abajo (no «Neuen Token ausrollen»).",
   "uni.w-hs.mfa.2": "Haz una captura del código QR ({shot}) y arrástrala o pégala aquí. Escanéalo también con la app de tu móvil.{secret}",
+  "phone.on": "Activado",
   "phone.off": "Desactivado",
   "phone.edit_websites": "Añadir un sitio web",
   "phone.scan_qr": "Escanear código QR",

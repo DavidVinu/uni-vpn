@@ -238,6 +238,7 @@
   "uni.ugr.mfa.2": "Mach ein Bildschirmfoto vom QR-Code ({shot}) und zieh es hierher oder füge es ein. Scanne ihn auch mit der App auf deinem Handy.{secret}",
   "uni.w-hs.mfa.1": "Öffne die {portal} und melde dich ohne @w-hs.de an; wenn du schon einen Token hast, gib einen Code daraus ein. Klicke links auf „Token ausrollen“ und dann unten noch einmal auf „Token ausrollen“ (nicht auf „Neuen Token ausrollen“).",
   "uni.w-hs.mfa.2": "Mach ein Bildschirmfoto vom QR-Code ({shot}) und zieh es hierher oder füge es ein. Scanne ihn auch mit der App auf deinem Handy.{secret}",
+  "phone.on": "An",
   "phone.off": "Aus",
   "phone.edit_websites": "Website hinzufügen",
   "phone.scan_qr": "QR-Code scannen",

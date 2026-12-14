@@ -5,4 +5,6 @@
     <!-- The VPN's notification when a newer version is out (ApkUpdate). -->
     <string name="update">更新 Uni VPN</string>
     <string name="not_running">Uni VPN 未在執行。請關閉 App 後重新開啟。</string>
+    <string name="on">已開啟</string>
+    <string name="off">已關閉</string>
 </resources>

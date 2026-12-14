@@ -75,9 +75,9 @@ fun SettingsScreen(model: AppModel) {
     val scope = rememberCoroutineScope()
     val sync = status.optJSONObject("sync")
     // A Remove that did not go through, and the device it was for.
-    var removeError by remember { mutableStateOf<String?>(null) }
-    var removeFor by remember { mutableStateOf("") }
-    var removeAttempt by remember { mutableIntStateOf(0) } // each failed Remove: its error is read out, the same one too
+    var removeError by rememberSaveable { mutableStateOf<String?>(null) }
+    var removeFor by rememberSaveable { mutableStateOf("") }
+    var removeAttempt by rememberSaveable { mutableIntStateOf(0) } // each failed Remove: its error is read out, the same one too
     LaunchedEffect(Unit) {
         // Like the desktop: opening Settings brings in changes from the other devices.
         if (sync?.optBoolean("on") == true) model.post("/api/sync/refresh", timeoutMs = 30_000)
@@ -167,9 +167,9 @@ fun SettingsScreen(model: AppModel) {
 @Composable
 private fun PasswordDialog(model: AppModel) {
     val scope = rememberCoroutineScope()
-    var password by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var attempt by remember { mutableIntStateOf(0) } // each failure: its error is read out, the same one too
+    var password by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var attempt by rememberSaveable { mutableIntStateOf(0) } // each failure: its error is read out, the same one too
     // Opened by a tap (Home's "Update password"): the second tap of a double tap lands beside it.
     DialogShown(model)
     AlertDialog(
@@ -205,8 +205,8 @@ fun WebsitesScreen(model: AppModel) {
     val context = LocalContext.current
     val domains = status.optJSONArray("domains")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
     var adding by rememberSaveable { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var attempt by remember { mutableIntStateOf(0) } // each failure: its error is read out, the same one too
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var attempt by rememberSaveable { mutableIntStateOf(0) } // each failure: its error is read out, the same one too
     // The rows move up under the finger after a remove.
     LaunchedEffect(domains) { model.screenChanged() }
     fun save(list: List<String>, then: () -> Unit = {}) {
@@ -264,8 +264,8 @@ fun SecondFactorScreen(model: AppModel, @Suppress("UNUSED_PARAMETER") activity: 
     val scope = rememberCoroutineScope()
     var secret by rememberSaveable { mutableStateOf("") }
     var valid by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var attempt by remember { mutableIntStateOf(0) } // each failure: its error is read out, the same one too
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var attempt by rememberSaveable { mutableIntStateOf(0) } // each failure: its error is read out, the same one too
     // One code from the user's app where the core can add itself in the MFA portal, as on the
     // desktop; null while the list loads.
     var auto by remember { mutableStateOf<Boolean?>(if (model.enrollSentAt > 0) true else null) }

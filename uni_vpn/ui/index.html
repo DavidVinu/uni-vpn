@@ -44,7 +44,9 @@ h2{font-size:24px;font-weight:500;margin:0 0 6px;outline:none}
 input,textarea,select{width:100%;font:inherit;color:var(--text);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:11px 12px;outline:none}
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:.7}
 input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-.item select{width:auto;max-width:60%;border:0;background:none;color:var(--muted);padding:0 0 0 12px;text-align:right;cursor:pointer}
+.item select{-webkit-appearance:none;appearance:none;width:auto;max-width:60%;border:0;color:var(--muted);padding:0 20px 0 12px;text-align:right;cursor:pointer;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%236e6e73' stroke-width='2'/%3E%3C/svg%3E") no-repeat right center/12px 8px}
+@media (prefers-color-scheme: dark){.item select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%239a9aa3' stroke-width='2'/%3E%3C/svg%3E")}}
 .item select:focus{box-shadow:none}.item select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .input input{padding-right:44px}
 .input .icon-btn{position:absolute;right:2px;top:2px}
@@ -502,7 +504,13 @@ function render() {
   $("v-dom").textContent = plural("settings.domain_count", (S.domains || []).length);
   // Only on change, so a selection in the log survives the next poll.
   const log = (S.log_tail || []).join("\n");
-  if ($("log").textContent !== log) $("log").textContent = log;
+  const box = $("log");
+  if (box.textContent !== log) {
+    // At the end it stays at the end (the newest lines), as it opens (below).
+    const end = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+    box.textContent = log;
+    if (end) box.scrollTop = box.scrollHeight;
+  }
   // A list changed elsewhere (a website added on the phone, synced when Settings opens) replaces
   // the one shown, unless it is being edited: saving the old one would remove it everywhere.
   const domains = (S.domains || []).join("\n");
@@ -1049,7 +1057,10 @@ document.addEventListener("paste", async (e) => {
       const type = item.types.find((t) => t.startsWith("image/"));
       if (type) { readPicture(await item.getType(type)); return; }
     }
-  } catch (err) { /* nothing to read */ }
+  } catch (e) {
+    // An older window (WebKitGTK 2.36) cannot read the clipboard: the other ways to give the key.
+    err("s2-err", t("setup.drop_help"));
+  }
 });
 // Dropped files must never open in the window in place of the app; text drops elsewhere (the
 // websites list) stay as they are.
@@ -1389,6 +1400,8 @@ $("pwform").onsubmit = async (e) => {
   if (r.ok) $("pw").value = "";
   refresh();
 };
+// The log opens at its newest lines.
+$("log").closest("details").ontoggle = (e) => { if (e.target.open) $("log").scrollTop = $("log").scrollHeight; };
 $("auto-update").onchange = async () => {
   const box = $("auto-update"), focused = document.activeElement === box;
   autoUpdateSaving = true;

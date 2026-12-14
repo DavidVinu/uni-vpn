@@ -9,6 +9,7 @@ Arguments: --port N, --hidden (sign-in: panel icon only), --page P ("#settings",
 --after PID (the copy this one replaces after an update, which quits first).
 """
 
+import html
 import json
 import locale
 import os
@@ -56,6 +57,11 @@ TEXTS = {"look.connected": "Connected", "look.connecting": "Connecting", "look.d
          "look.auth_failed": "Sign-in failed", "look.keyring": "Action needed", "look.error": "Error",
          "menu.not_running": "Not running", "menu.connect": "Connect", "menu.disconnect": "Disconnect",
          "menu.open": "Open Uni VPN", "menu.settings": "Settings", "menu.quit_short": "Quit"}
+# What the window shows while nothing answers, instead of a blank page (show_down).
+DOWN_PAGE = ('<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>'
+             'body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;'
+             'background:#f4f5f7;color:#6e6e73;font:15px system-ui,sans-serif}'
+             '@media (prefers-color-scheme:dark){body{background:#141416;color:#9a9aa3}}</style><p>{}</p>')
 SCRIPT = os.path.abspath(__file__)
 # The loopback API needs no proxy, and the system proxy is uni-vpn's own rule.
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -183,6 +189,8 @@ class App(Gtk.Application):
         self.instance = read_instance(None)
         self.allowed = self.instance is None
         self.shown = None
+        self.down = False  # shown is the "Not running" note (show_down)
+        self.failed = False  # the page's last load failed (nothing answered)
 
     # A second start (app grid, "uni-vpn app") reaches the running instance here.
     def do_command_line(self, command_line):
@@ -193,6 +201,10 @@ class App(Gtk.Application):
             if port and port.isdigit():
                 self.base = f"http://127.0.0.1:{int(port)}/"
                 self.port = str(int(port))
+            quit_action = Gio.SimpleAction.new("quit", None)
+            quit_action.connect("activate", lambda *_args: self.quit())
+            self.add_action(quit_action)
+            self.set_accels_for_action("app.quit", ["<Control>q"])
             if AppIndicator:
                 self.start_indicator()
             self.poll()
@@ -292,6 +304,7 @@ class App(Gtk.Application):
         self.restart_if_updated()
         self.status = data or {}
         TEXTS.update(self.status.get("menu") or {})
+        self.note_down()
         state = self.status.get("state", "")
         label = TEXTS.get("look." + state, state) if self.reachable else TEXTS["menu.not_running"]
         if self.indicator:
@@ -340,6 +353,22 @@ class App(Gtk.Application):
         else:
             self.guard(False, None)  # nothing answers (a restart): the page stays, nothing loads
 
+    def note_down(self):
+        """Nothing answers for two polls and the window has nothing (or a failed load): a short
+        note instead of a blank window; the page as soon as it answers."""
+        if self.view is None:
+            return
+        if self.down and self.reachable:
+            if self.window.get_visible():
+                self.shown, self.down = None, False
+                self.view.load_uri(self.target)
+        elif not self.down and self.misses >= 2 and (self.shown == "" or (self.shown is None and self.failed)):
+            self.show_down()
+
+    def show_down(self):
+        self.show_instead(DOWN_PAGE.replace("{}", html.escape(TEXTS["menu.not_running"])))
+        self.down = True
+
     def guard(self, allowed, instead):
         was, self.allowed = self.allowed, allowed
         if self.view is None:
@@ -347,11 +376,11 @@ class App(Gtk.Application):
         if instead is not None and instead != self.shown:
             self.show_instead(instead)
         elif allowed and not was and self.shown is not None and self.window.get_visible():
-            self.shown = None
+            self.shown, self.down = None, False
             self.view.load_uri(self.target)  # this account's again: the page asked for last
 
     def show_instead(self, instead):
-        self.shown = instead
+        self.shown, self.down = instead, False
         if instead:
             self.view.load_html(instead, "about:blank")
         else:
@@ -375,13 +404,18 @@ class App(Gtk.Application):
             settings.set_enable_developer_extras(False)
             settings.set_user_agent_with_application_details("UniVPN", "")
             self.view.connect("decide-policy", self.on_policy)
-            # No browser menu, except Cut/Copy/Paste in text fields (the page blocks it elsewhere).
-            self.view.connect("context-menu", lambda _view, _menu, *rest: not rest[-1].context_is_editable())
+            self.view.connect("context-menu", self.on_context_menu)
             self.view.connect("load-failed", self.on_failed)
             self.view.connect("web-process-terminated", self.on_terminated)
             self.view.connect("load-changed", self.on_load_changed)
             self.window.add(self.view)
             self.window.connect("delete-event", self.on_close)
+            # Ctrl+W closes the window as its X does, Ctrl+Q quits like the panel menu's Quit (Cmd+W
+            # and Cmd+Q on the Mac).
+            close = Gio.SimpleAction.new("close", None)
+            close.connect("activate", lambda *_args: self.window and self.window.close())
+            self.window.add_action(close)
+            self.set_accels_for_action("win.close", ["<Control>w"])
         self.instance = read_instance(self.instance)
         if self.instance is not None and self.instance["page"]:
             self.allowed = False
@@ -408,8 +442,10 @@ class App(Gtk.Application):
         if page or self.target is None:
             self.target = self.base + "?app=1" + page
         if self.allowed:
-            self.shown = None
+            self.shown, self.down = None, False
             self.view.load_uri(self.target)
+        elif self.misses >= 2 and self.shown in (None, ""):
+            self.show_down()  # until this account's uni-vpn answers (check)
         elif self.shown is None:
             self.show_instead("")  # until this account's uni-vpn answers (check)
 
@@ -423,15 +459,32 @@ class App(Gtk.Application):
                 # Links to anything but the page itself (MFA portal) go to the default browser;
                 # only web links: another scheme would run without the browser's question.
                 if uri.startswith(("http://", "https://")):
-                    Gio.AppInfo.launch_default_for_uri(uri, None)
+                    try:
+                        Gio.AppInfo.launch_default_for_uri(uri, None)
+                    except GLib.Error:
+                        pass  # no browser for web links: the page stays (never the link in here)
                 decision.ignore()
                 return True
         return False
+
+    def on_context_menu(self, _view, menu, *rest):
+        """No browser menu, except Cut/Copy/Paste in text fields and Copy for text selected in the
+        log (the page blocks the menu everywhere else)."""
+        hit = rest[-1]
+        if hit.context_is_editable():
+            return False
+        if not hit.context_is_selection():
+            return True
+        for item in menu.get_items():  # not "Copy Link with Highlight", a link into this window
+            if item.get_stock_action() != WebKit2.ContextMenuAction.COPY:
+                menu.remove(item)
+        return menu.get_n_items() == 0
 
     def on_failed(self, view, _event, _uri, error):
         if error.matches(WebKit2.NetworkError.quark(), WebKit2.NetworkError.CANCELLED):
             return False  # a link that went to the browser instead
         # The service is still starting (sign-in) or restarting (update): try again shortly.
+        self.failed = True
 
         def retry():
             if self.view is view and self.window.get_visible() and self.shown is None:
@@ -442,6 +495,8 @@ class App(Gtk.Application):
         return True
 
     def on_load_changed(self, _view, event):
+        if event == WebKit2.LoadEvent.COMMITTED and (self.view.get_uri() or "").startswith(self.base):
+            self.failed = False
         # The page has an otpauth link's key now: a page loaded again (ended process, retry) does
         # not offer it once more.
         if (event == WebKit2.LoadEvent.COMMITTED and self.target and "#otpauth=" in self.target
@@ -457,6 +512,8 @@ class App(Gtk.Application):
         self.reloaded = time.monotonic()
         if self.allowed and self.shown is None:
             view.load_uri(self.target)
+        elif self.down:
+            self.show_down()
         else:
             self.show_instead(self.shown or "")  # the page once this account's uni-vpn answers
 
