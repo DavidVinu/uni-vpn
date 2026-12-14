@@ -354,7 +354,9 @@ private struct ConnectingPage: View {
     let setup: SetupState
 
     static func stuck(_ model: AppModel) -> Bool {
-        ["offline", "blocked", "error"].contains((model.status ?? JSON([:])).string("state"))
+        let status = model.status ?? JSON([:])
+        let state = status.string("state")
+        return ["offline", "blocked", "error"].contains(state) || state == "idle" && status.bool("tries_over")
     }
 
     /// Why it waits, or that it tests the connection.

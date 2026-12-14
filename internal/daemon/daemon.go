@@ -218,6 +218,7 @@ type Daemon struct {
 	explicit      bool
 	explicitWall  float64 // wall clock of the last Connect click
 	lockedAgain   bool    // a page load read the keyring again after it was locked
+	triesOver     bool    // a click had its tries: the setup screen does not click again
 	demandUntil   float64
 	lastActivity  float64
 	activityWall  float64 // wall clock of the last use: before or after a sleep
@@ -787,6 +788,8 @@ func (d *Daemon) Status() (pyjson.Object, error) {
 		"authgroup", cfg.Authgroup,
 		// The app windows show the page only when this is the id in the instance file.
 		"instance", d.instance,
+		// A click's tries are over: the setup screens wait for the next click.
+		"tries_over", d.triesOver && !d.loopRunning,
 	), nil
 }
 
@@ -1098,10 +1101,11 @@ func (d *Daemon) forgetSignIn() {
 	d.forgetRefusal()
 }
 
-// passwordRefused: the gateway's "Login failed." on the password, which the next core keeps.
-// Not AuthRejected: openconnect's exit code 1 alone gives it, also after the password was accepted.
+// passwordRefused: the gateway's "Login failed." on the password, or its refusal of the code
+// from the stored secret, which the next core keeps. Not AuthRejected: openconnect's exit code 1
+// alone gives it, also after the password was accepted.
 func passwordRefused(m messages.Message) bool {
-	return m == messages.PasswordRejected || m == messages.AppendRejected
+	return m == messages.PasswordRejected || m == messages.AppendRejected || m == messages.TOTPRejected
 }
 
 func (d *Daemon) forgetRefusal() {
@@ -1595,7 +1599,12 @@ func (d *Daemon) bindForwarder() {
 	}
 	if retry {
 		d.logf(slog.LevelInfo, "SOCKS port %d is free again", port)
-		d.set(Idle, messages.NotConnected)
+		if m, ok := d.refusedBefore(); ok {
+			// A refusal kept from the last core stays: a page load would send it again.
+			d.set(AuthFailed, m)
+		} else {
+			d.set(Idle, messages.NotConnected)
+		}
 		if d.onceCode != "" {
 			// The one-code setup waited for the port (requestConnectLocked): it goes on now.
 			d.requestConnectLocked()
@@ -1931,6 +1940,17 @@ func (d *Daemon) RequestConnect() {
 	d.requestConnectLocked()
 }
 
+// RequestConnectAgain is the setup screen asking again because nothing is trying (the core
+// restarted, a sleep ended the try). Not once a click's tries are over: only a click then.
+func (d *Daemon) RequestConnectAgain() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.triesOver {
+		return
+	}
+	d.requestConnectLocked()
+}
+
 func (d *Daemon) requestConnectLocked() {
 	if d.configError != "" {
 		return
@@ -1941,7 +1961,7 @@ func (d *Daemon) requestConnectLocked() {
 		return
 	}
 	d.explicit, d.explicitWall = true, d.wall()
-	d.lockedAgain = false
+	d.lockedAgain, d.triesOver = false, false
 	d.forgetRefusal() // tried again on purpose
 	d.failures, d.totpRetried = 0, false
 	if d.state.final() || d.state.retry() {
@@ -2309,14 +2329,14 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			}
 			d.tun = nil
 			if tun.StoppedByUs() && d.state == Disconnecting {
-				d.afterStop()
+				d.afterStop(false)
 			}
 			continue
 		}
 		if !ready {
 			if tun.StoppedByUs() {
 				d.tun = nil
-				d.afterStop()
+				d.afterStop(false)
 				continue // a RequestConnect in the meantime takes effect via hasDemand()
 			}
 			var state State
@@ -2354,7 +2374,8 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 					d.signedIn = [2]int{}
 					d.forgetSignIn()
 				}
-				if passwordRefused(message) {
+				// A typed code refused says nothing about the stored secret the next core uses.
+				if _, once := tunnel.IsOnce(secret); passwordRefused(message) && !(once && message == messages.TOTPRejected) {
 					_ = os.WriteFile(filepath.Join(d.opts.TokenDir, credentials.RefusedName),
 						[]byte(d.cfg.User+"\n"+d.cfg.Host+"\n"+message.Text), 0o600)
 				}
@@ -2378,7 +2399,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		}
 
 		d.failures, d.totpRetried, d.signedIn = 0, false, [2]int{generation + 1, account + 1}
-		d.lockedAgain = false
+		d.lockedAgain, d.triesOver = false, false
 		_ = os.WriteFile(filepath.Join(d.opts.TokenDir, signedInName), []byte(d.cfg.User+"\n"+d.cfg.Host), 0o600)
 		d.forgetRefusal()
 		d.logf(slog.LevelInfo, "Tunnel ready after %.1f s", elapsed(tun.StartedAt(), tun.ReadyAt()))
@@ -2404,7 +2425,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			return
 		}
 		if tun.StoppedByUs() {
-			d.afterStop()
+			d.afterStop(true)
 			continue // a RequestConnect in the meantime takes effect via hasDemand()
 		}
 		v, classified := tun.Classification()
@@ -2451,12 +2472,15 @@ func returnCode(tun Tunnel) string {
 	return "None"
 }
 
-func (d *Daemon) afterStop() {
+// afterStop: connected says whether the tunnel got ready. One that never did was no connection.
+func (d *Daemon) afterStop(connected bool) {
 	if d.pausedByCisco {
 		d.pausedByCisco = false
 		d.set(Blocked, messages.Blocked)
-	} else {
+	} else if connected {
 		d.set(Idle, messages.Disconnected)
+	} else {
+		d.set(Idle, messages.NotConnected)
 	}
 }
 
@@ -2483,6 +2507,9 @@ func (d *Daemon) backoff(ctx context.Context) bool {
 	delay := delays[min(d.failures, len(delays)-1)] * (0.8 + 0.4*rand.Float64())
 	if d.failures >= len(delays) {
 		// One click has had its tries: only use goes on signing in.
+		if d.explicit {
+			d.triesOver = true
+		}
 		d.explicit = false
 	}
 	d.failures++

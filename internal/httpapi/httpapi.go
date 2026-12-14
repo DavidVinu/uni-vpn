@@ -98,6 +98,12 @@ type Syncer interface {
 	Sync(action string, data pyjson.Object) (pyjson.Object, error)
 }
 
+// Againer is a daemon that tells the setup screen's own Connect from a click: it keeps the
+// end of a click's tries.
+type Againer interface {
+	RequestConnectAgain()
+}
+
 // Enroller is a daemon that adds its own code generator in the university's MFA portal.
 type Enroller interface {
 	// Enroll: a code from the user's authenticator app starts the setup or answers its
@@ -598,7 +604,14 @@ func (s *Server) route(method, path, query string, hdrs headers, body []byte) (i
 	d := s.daemon
 	switch path {
 	case "/api/connect":
-		d.RequestConnect()
+		// {"auto": true}: the setup screen asking again by itself, not a click.
+		data, _, _ := loads(body)
+		auto, _ := item(data, "auto")
+		if again, ok := d.(Againer); ok && auto == true {
+			again.RequestConnectAgain()
+		} else {
+			d.RequestConnect()
+		}
 	case "/api/disconnect":
 		d.RequestDisconnect()
 	case "/api/repair":

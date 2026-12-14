@@ -79,9 +79,10 @@ var Markers = []Marker{
 	{"Creating SSL connection failed", StateError, messages.ConnectFailed.Text},
 	{"Failed to complete authentication", StateAuthFailed, AuthRejected},
 	// After the login (openconnect exits 1): the gateway ended the session (main.c), the
-	// adapter could not be set up (mainloop.c), ocproxy ended (tun.c).
+	// adapter or ocproxy could not be set up (mainloop.c), ocproxy ended (tun.c).
 	{"Session terminated by server", StateError, messages.ConnectFailed.Text},
 	{"Set up tun device failed", StateError, messages.ConnectFailed.Text},
+	{"Set up tun script failed", StateError, messages.ConnectFailed.Text},
 	{"Client connection terminated", StateError, messages.ConnectFailed.Text},
 	// Only the server's own certificate: "Server requested SSL client certificate; none was
 	// configured" is a normal step on gateways that also accept device certificates.

@@ -981,6 +981,7 @@ func (s *Setup) askSecrets(cfg *config.Config) error {
 	if err := s.StoreTOTP(cfg.User, token); err != nil {
 		return err
 	}
+	os.Remove(filepath.Join(platform.StateDir(), credentials.RefusedName)) // a new one to try
 	code, _ := totp.Code(token)
 	s.say("TOTP secret stored in the keyring. Check code now: %s (must match the app)", code)
 	return nil

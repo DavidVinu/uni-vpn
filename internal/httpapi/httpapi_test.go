@@ -258,3 +258,27 @@ type connectDaemon struct {
 
 func (d *connectDaemon) RequestConnect()   { d.connected.Store(true) }
 func (d *connectDaemon) StateName() string { return "idle" }
+
+type againDaemon struct {
+	connectDaemon
+	again atomic.Bool
+}
+
+func (d *againDaemon) RequestConnectAgain() { d.again.Store(true) }
+
+// VC-2: the setup screen's own post ({"auto": true}) is not a click; a plain post is.
+func TestSetupScreenConnectIsNoClick(t *testing.T) {
+	for _, body := range []string{`{"auto": true}`, ``, `{}`, `{"auto": false}`} {
+		d := &againDaemon{}
+		s := New(d, "127.0.0.1", 0, nil)
+		if err := s.Start(); err != nil {
+			t.Fatal(err)
+		}
+		head, _ := get(t, s, "POST", "/api/connect", "X-Uni-VPN: 1\r\nContent-Length: "+strconv.Itoa(len(body))+"\r\n\r\n"+body)
+		s.Stop()
+		auto := body == `{"auto": true}`
+		if !strings.HasPrefix(head, "HTTP/1.1 200 ") || d.again.Load() != auto || d.connected.Load() == auto {
+			t.Fatal(body, head, d.again.Load(), d.connected.Load())
+		}
+	}
+}

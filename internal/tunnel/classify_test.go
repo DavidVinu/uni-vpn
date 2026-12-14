@@ -232,6 +232,8 @@ func TestGatewayTroubleIsNotASignInFailure(t *testing.T) {
 		{"Got CONNECT response: HTTP/1.1 200 OK", "Received server disconnect: b0 'Max sessions exceeded'",
 			"Session terminated by server; exiting."},
 		{"Got CONNECT response: HTTP/1.1 200 OK", "Set up tun device failed"},
+		// Linux's ocproxy (--script-tun) that did not start: no reason, exit code 1.
+		{"Got CONNECT response: HTTP/1.1 200 OK", "Set up tun script failed", "Unknown error; exiting."},
 		{"Got CONNECT response: HTTP/1.1 200 OK", "Client connection terminated"},
 	} {
 		c := NewClassifier("totp_field")

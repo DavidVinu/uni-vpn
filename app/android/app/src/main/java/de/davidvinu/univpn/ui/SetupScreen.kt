@@ -278,7 +278,7 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
     if (step == CONNECTING && model.setupSentAt > 0) {
         val state = status.optString("state")
         val settled = System.currentTimeMillis() - model.setupSentAt > 1500
-        LaunchedEffect(state, settled, status.optBoolean("busy")) {
+        LaunchedEffect(state, settled, status.optBoolean("busy"), status.optBoolean("tries_over")) {
             when {
                 state == "connected" -> {
                     model.setupSentAt = 0
@@ -290,9 +290,10 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
                     step = if (totp && needsTotp) SECOND_FACTOR else SIGN_IN
                     error = model.strings.message(status.optString("message"), status.optJSONObject("message_t"))
                 }
-                state == "idle" && !status.optBoolean("busy") && settled -> {
+                // Not a click: once a click's tries are over the core waits for one.
+                state == "idle" && !status.optBoolean("busy") && settled && !status.optBoolean("tries_over") -> {
                     model.setupSentAt = System.currentTimeMillis()
-                    model.post("/api/connect")
+                    model.post("/api/connect", JSONObject().put("auto", true))
                 }
             }
         }
@@ -537,7 +538,7 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
                 CircularProgressIndicator()
                 Text(model.t("look.connecting"), style = MaterialTheme.typography.headlineSmall)
                 val state = status.optString("state")
-                val stuck = state in setOf("offline", "blocked", "error")
+                val stuck = state in setOf("offline", "blocked", "error") || state == "idle" && status.optBoolean("tries_over")
                 val text = if (stuck || status.optString("message_id") == "waiting_for_code") {
                     model.strings.message(status.optString("message"), status.optJSONObject("message_t"))
                 } else {
