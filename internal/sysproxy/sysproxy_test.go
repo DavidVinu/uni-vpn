@@ -1713,8 +1713,8 @@ func TestLinuxUninstallKeepsAnotherToolsOffThatCoverReplaced(t *testing.T) {
 }
 
 // XA-2: the Store package keeps a proxy server set by hand without our rule (InstallOnce), so
-// its Cover does too. The installed core's Cover puts the rule back (Clash Verge Rev's manual
-// mode deletes AutoConfigURL).
+// its Cover does too. The installed core's Cover puts the rule back. A proxy on this computer
+// (Clash Verge Rev's manual mode) gets the rule back in both (R9P-1).
 func TestWindowsPackageCoverKeepsAManualProxy(t *testing.T) {
 	for _, packaged := range []bool{true, false} {
 		reg := &registry{}
@@ -1724,7 +1724,7 @@ func TestWindowsPackageCoverKeepsAManualProxy(t *testing.T) {
 		s.WinManual = func() (string, string, error) { return manual, "", nil }
 		backup := tempBackup(t, "backup.json")
 		s.Install(1081, backup)
-		manual, reg.url = "127.0.0.1:7897", ""
+		manual, reg.url = "proxy.corp:3128", ""
 		if r, _ := s.InstallOnce(1081, backup, false); r != "kept" {
 			t.Fatal(r)
 		}
@@ -1764,5 +1764,69 @@ func TestWindowsUninstallKeepsTheEmptySettingCoverReplaced(t *testing.T) {
 	s.Install(1081, backup)
 	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://wpad.corp/proxy.pac" {
 		t.Fatal(r, reg.url)
+	}
+}
+
+// R9P-1: Windows Store package with Clash Verge Rev's system proxy on. Clash's
+// set_system_proxy writes PROXY_TYPE_DIRECT|PROXY_TYPE_PROXY, which deletes AutoConfigURL and
+// sets ProxyServer 127.0.0.1:7897 (at each Clash start, at login too). Since bb4cc8b the
+// package's Cover keeps that ("foreign"), and the package's next start (InstallOnce) says
+// "kept": the rule never comes back, university websites go through Clash instead of the VPN.
+// At 8a65053 the package's Cover put the rule back within one Cover period (WC-3's fix).
+func TestR9PackageClashSystemProxyRemovesTheRuleForGood(t *testing.T) {
+	reg := &registry{}
+	s := windowsSystem(reg)
+	s.Packaged = true
+	manual := ""
+	s.WinManual = func() (string, string, error) { return manual, "<local>", nil }
+	backup := tempBackup(t, "backup.json")
+	if r, _ := s.InstallOnce(1081, backup, false); r != "ok" || !IsOurs(reg.url, 1081) {
+		t.Fatal(r, reg.url)
+	}
+	// Clash Verge Rev starts (login autostart) with its system proxy on.
+	reg.url, manual = "", "127.0.0.1:7897"
+	for i := 0; i < 3; i++ {
+		s.Cover(1081, backup)
+	}
+	after := reg.url
+	r, _ := s.InstallOnce(1081, backup, false) // the package's core starts again (next login)
+	s.Cover(1081, backup)
+	if !IsOurs(reg.url, 1081) {
+		t.Errorf("package + Clash system proxy: after 3 Covers %q, after a core restart (%s) and Cover %q: the rule never comes back",
+			after, r, reg.url)
+	}
+	// The setup version (not packaged) does put it back (our PAC passes the rest to Clash).
+	reg2 := &registry{}
+	s2 := windowsSystem(reg2)
+	s2.WinManual = s.WinManual
+	b2 := tempBackup(t, "b2.json")
+	manual = ""
+	s2.Install(1081, b2)
+	reg2.url, manual = "", "127.0.0.1:7897"
+	s2.Cover(1081, b2)
+	t.Logf("setup version, same events: %q", reg2.url)
+}
+
+// R9P-2: a company PAC set before the install; a tool that saves the proxy settings, switches
+// them to its own manual proxy (deleting AutoConfigURL) and restores the saved ones when it
+// ends (Fiddler, Charles, a Cisco client's msie-proxy policy during a connection). Cover runs
+// while the tool is attached and records "" in the backup; the tool then restores our rule
+// (what it saved); uninstall leaves no PAC. Without Uni VPN the tool would have restored the
+// company PAC.
+func TestR9SaveAndRestoreToolLosesTheCompanyPAC(t *testing.T) {
+	reg := &registry{url: "http://wpad.corp/proxy.pac"}
+	s := windowsSystem(reg)
+	manual := ""
+	s.WinManual = func() (string, string, error) { return manual, "<local>", nil }
+	backup := tempBackup(t, "backup.json")
+	if r, _ := s.Install(1081, backup); r != "replaced" {
+		t.Fatal(r)
+	}
+	saved := reg.url // the tool attaches: saves, then manual only
+	reg.url, manual = "", "127.0.0.1:8888"
+	s.Cover(1081, backup)
+	reg.url, manual = saved, "" // the tool detaches: restores what it saved (ours)
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://wpad.corp/proxy.pac" {
+		t.Errorf("after uninstall %s %q, before the install %q", r, reg.url, "http://wpad.corp/proxy.pac")
 	}
 }

@@ -548,10 +548,13 @@ func (s *System) Cover(httpPort int, backup string) {
 		// ours back. A user who empties it by hand gets ours back too while Uni VPN is installed:
 		// uninstalling is the way out. Withdrawn: another account holds the port, so it stays off.
 		// The package keeps a proxy server set by hand beside the empty setting (InstallOnce).
+		// A proxy on this computer is a tool's (Clash, Fiddler), not one set by hand.
 		if now, err := s.WinGet(); err == nil && now == "" && !s.Withdrawn {
-			if _, err := os.Stat(backupOr(backup)); err == nil && !(s.Packaged && s.State(httpPort) == "foreign") {
+			toolManual := len(localServers(s.Manual(""))) > 0
+			if _, err := os.Stat(backupOr(backup)); err == nil && !(s.Packaged && s.State(httpPort) == "foreign" && !toolManual) {
 				// Without Uni VPN the setting would have stayed empty: uninstalling keeps it so.
-				if saved := loadBackup(backupOr(backup)); saved != nil && saved.Windows != nil && saved.Windows.URL != "" {
+				// A tool that restores what it saved when it ends would put the old setting back.
+				if saved := loadBackup(backupOr(backup)); !toolManual && saved != nil && saved.Windows != nil && saved.Windows.URL != "" {
 					saved.Windows.URL = ""
 					if data, err := saved.MarshalJSON(); err == nil {
 						_ = os.WriteFile(backupOr(backup), data, 0o666)
