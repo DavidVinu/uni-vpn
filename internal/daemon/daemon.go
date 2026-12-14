@@ -2054,6 +2054,11 @@ func (d *Daemon) keyringFailed(err error) error {
 		d.logf(slog.LevelWarn, "%s", none.Msg)
 		return i18n.T(messages.KeyPrefix + messages.KeyringMissing.ID)
 	}
+	var locked *credentials.LockedError
+	if errors.As(err, &locked) {
+		d.logf(slog.LevelWarn, "%s", locked.Msg)
+		return i18n.T(messages.KeyPrefix + messages.KeyringLocked.ID)
+	}
 	var ke *credentials.KeyringError
 	if !errors.As(err, &ke) {
 		return err

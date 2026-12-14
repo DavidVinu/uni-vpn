@@ -29,6 +29,9 @@ const SecretsFile = "secrets.json"
 type FileStore struct {
 	Path string
 	Key  []byte
+	// KeyErr: why there is no key, where it is not the phone app's to hand over (the Windows
+	// package's key not unsealed this time).
+	KeyErr error
 
 	mu sync.Mutex
 }
@@ -64,6 +67,9 @@ func phoneStore() *FileStore {
 }
 
 func (s *FileStore) aead() (cipher.AEAD, error) {
+	if len(s.Key) != chacha20poly1305.KeySize && s.KeyErr != nil {
+		return nil, s.KeyErr
+	}
 	if len(s.Key) != chacha20poly1305.KeySize {
 		return nil, &CredentialError{"The app did not hand over its secret key"}
 	}

@@ -1093,6 +1093,18 @@ func TestKeyringLocked(t *testing.T) {
 	}
 }
 
+// XE-L1: a store that is locked when saving (the Windows package's key not unsealed) says so in
+// the user's language.
+func TestKeyringLockedWhenSaving(t *testing.T) {
+	h := newHarness(t)
+	d := h.start(func(o *Options) {
+		o.PasswordSetter = func(string) error { return &credentials.LockedError{Msg: "x"} }
+	})
+	if key, _ := i18n.Of(d.SetPassword("pw")).(pyjson.Object); key == nil || fmt.Sprint(key) != fmt.Sprint(i18n.T("msg.keyring_locked").JSON()) {
+		t.Fatal(key)
+	}
+}
+
 // TD-4: a keyring unlocked after the wait ran out: the next page load reads it once more,
 // instead of every page failing until Try again.
 func TestKeyringUnlockedLateIsReadAtTheNextPageLoad(t *testing.T) {

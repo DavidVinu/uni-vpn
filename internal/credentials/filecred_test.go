@@ -80,6 +80,20 @@ func TestFileStoreWithoutKey(t *testing.T) {
 	}
 }
 
+// XE-L1: the Windows package's key that could not be unsealed this time: its own error, which
+// the core shows as a locked store (sign out and in, Try again), not the phones' words.
+func TestFileStoreKeyError(t *testing.T) {
+	locked := &LockedError{"The key of the secrets file could not be unsealed"}
+	k := &Keyring{GOOS: "android", Cred: &FileStore{Path: filepath.Join(t.TempDir(), SecretsFile), KeyErr: locked}}
+	var le *LockedError
+	if _, err := k.GetPassword(context.Background(), "ab123", time.Second, nil); !errors.As(err, &le) {
+		t.Fatalf("read: %v", err)
+	}
+	if err := k.StorePassword("ab123", "x"); !errors.As(err, &le) {
+		t.Fatalf("store: %v", err)
+	}
+}
+
 // The iPhone app keeps its secrets like the Android app.
 func TestIOSUsesTheFileStore(t *testing.T) {
 	path := filepath.Join(t.TempDir(), SecretsFile)

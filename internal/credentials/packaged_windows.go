@@ -32,7 +32,9 @@ func packaged() CredStore {
 		key, err := packagedKey(filepath.Join(dir, KeyFile))
 		store := &FileStore{Path: filepath.Join(dir, SecretsFile), Key: key}
 		if err != nil {
-			return store // without a key every use fails; the next one tries again
+			// Without a key every use fails, as a locked store: the next one tries again.
+			store.KeyErr = &LockedError{"The key of the secrets file could not be unsealed: " + err.Error()}
+			return store
 		}
 		packagedStore = store
 	}
