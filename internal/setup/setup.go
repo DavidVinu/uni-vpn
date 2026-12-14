@@ -100,8 +100,9 @@ type Setup struct {
 	Run        service.Runner
 	UID        int
 
-	ProxyInstall   func(httpPort int) (string, error)
-	ProxyUninstall func() (string, error)
+	ProxyInstall func(httpPort int) (string, error)
+	// ProxyUninstall: withdrawn is the core's marker (sysproxy.WithdrawnName) from before.
+	ProxyUninstall func(withdrawn bool) (string, error)
 	// OtherAccountListens: a program of another account of this computer accepts on
 	// 127.0.0.1:port (sockowner.OtherAccountListens).
 	OtherAccountListens func(port int) bool
@@ -192,8 +193,17 @@ func New(root string) *Setup {
 	s := &Setup{
 		GOOS: goos, Root: root, Binary: binary, Out: os.Stdout, Getenv: os.Getenv, Home: home,
 		IsTerminal: isTerminal, FindBinary: platform.FindBinary, Service: manager, Run: service.Exec, UID: os.Getuid(),
-		ProxyInstall:        func(port int) (string, error) { return askingSystem(goos).Install(port, "") },
-		ProxyUninstall:      func() (string, error) { return askingSystem(goos).Uninstall("") },
+		ProxyInstall: func(port int) (string, error) {
+			sys := askingSystem(goos)
+			_, err := os.Stat(filepath.Join(platform.StateDir(), sysproxy.WithdrawnName))
+			sys.Withdrawn = err == nil
+			return sys.Install(port, "")
+		},
+		ProxyUninstall: func(withdrawn bool) (string, error) {
+			sys := askingSystem(goos)
+			sys.Withdrawn = withdrawn
+			return sys.Uninstall("")
+		},
 		OtherAccountListens: sockowner.OtherAccountListens, EnsureGuard: ensureGuard(goos, binary),
 		StorePassword: keyring.StorePassword, StoreTOTP: keyring.StoreTotp,
 		DeletePassword: keyring.DeletePassword, DeleteTOTP: keyring.DeleteTotp,
@@ -803,11 +813,14 @@ func (s *Setup) setup(a Args, created func(string)) (int, error) {
 			s.printf(manualProxyFailed, pac)
 		case "replaced":
 			s.say("Proxy rule registered with the system; an existing proxy setting was replaced (backed up, uninstall restores it)")
+		case "manual":
+			s.say("Proxy rule registered with the system; your proxy server still carries all other websites")
 		default:
 			s.say("Proxy rule registered with the system (Chrome, Edge and Firefox read it on their own)")
 		}
-		signOut = (result == "ok" || result == "replaced") && s.sessionOnly(cfg.HTTPPort)
-		if (result == "ok" || result == "replaced" || result == "held") && !s.macOS() && !s.windows() && sysproxy.NamesDesktop(s.Getenv) {
+		registered := result == "ok" || result == "replaced" || result == "manual"
+		signOut = registered && s.sessionOnly(cfg.HTTPPort)
+		if (registered || result == "held") && !s.macOS() && !s.windows() && sysproxy.NamesDesktop(s.Getenv) {
 			s.recordRuleAtStart(!sysproxy.ChromeReadsSettings(s.Getenv))
 		}
 	}
@@ -935,6 +948,7 @@ func (s *Setup) askSecrets(cfg *config.Config) error {
 			if err := s.StorePassword(cfg.User, password); err != nil {
 				return err
 			}
+			os.Remove(filepath.Join(platform.StateDir(), credentials.RefusedName)) // a new one to try
 			s.say("Password stored in the keyring")
 		} else {
 			s.printf("   No password entered. Add it later in the app, under Settings.")
@@ -1000,8 +1014,11 @@ func (s *Setup) Uninstall(a Args) (int, error) {
 	}
 	failed := false
 	// First, so the core does not put the rule back while it is removed (reinstateRule).
-	os.Remove(filepath.Join(platform.StateDir(), sysproxy.WithdrawnName))
-	proxy, err := s.ProxyUninstall()
+	marker := filepath.Join(platform.StateDir(), sysproxy.WithdrawnName)
+	_, err := os.Stat(marker)
+	withdrawn := err == nil
+	os.Remove(marker)
+	proxy, err := s.ProxyUninstall(withdrawn)
 	if err != nil {
 		return 1, err
 	}
@@ -1087,8 +1104,9 @@ func (s *Setup) Uninstall(a Args) (int, error) {
 		}
 		os.RemoveAll(app)
 		// An update that waited for the VPN to go idle: with the service gone nothing installs it.
+		// And the copy of the version before the last update.
 		staged, _ := filepath.Glob(filepath.Join(filepath.Dir(app), updater.StagePrefix+"*"))
-		for _, folder := range staged {
+		for _, folder := range append(staged, filepath.Join(filepath.Dir(app), updater.PreviousDir)) {
 			if st, err := os.Lstat(folder); err == nil && st.IsDir() {
 				os.RemoveAll(folder)
 			}

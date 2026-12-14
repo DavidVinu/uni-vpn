@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -56,7 +57,10 @@ var (
 func domainOK(s string) bool { return utf8.RuneCountInString(s) <= 253 && domainRE.MatchString(s) }
 
 func hostOK(s string) bool {
-	name, _, _ := strings.Cut(s, ":")
+	name, port, withPort := strings.Cut(s, ":")
+	if n, _ := strconv.Atoi(port); withPort && (n < 1 || n > 65535) {
+		return false
+	}
 	return utf8.RuneCountInString(name) <= 253 && hostRE.MatchString(s)
 }
 
@@ -233,6 +237,9 @@ func CheckField(name string, value any, strict bool) (any, error) {
 	case name == "host" && !strict:
 		if !looseHostRE.MatchString(s) {
 			return nil, &FieldError{Field: name, Message: "'host' must not be empty or contain spaces or quotes"}
+		}
+		if strings.HasPrefix(s, "-") {
+			return nil, TextError(name, i18n.T("address.invalid"))
 		}
 	case name == "host":
 		s = strings.TrimRight(lower(strip(s)), ".")
@@ -434,6 +441,25 @@ func Registry() []Profile {
 		}
 	})
 	return registry
+}
+
+// retired are universities taken off the list, with the fields their entry had. A config.toml
+// that still names one loads as "other" with these fields, so its student is not stuck.
+var retired = map[string]Profile{
+	"fau":        retiredProfile("Friedrich-Alexander University Erlangen-Nuremberg", "vpn.fau.de", "", ""), // 2026-10-19
+	"tu-dresden": retiredProfile("TU Dresden", "vpn2.zih.tu-dresden.de", "A-Tunnel-TU-Networks", "@tu-dresden.de"),
+}
+
+func retiredProfile(name, host, authgroup, suffix string) Profile {
+	p := newProfile(OtherID, name)
+	p.Host, p.Authgroup, p.UsernameSuffix = host, authgroup, suffix
+	return p
+}
+
+// Retired returns the "other" profile for a university taken off the list.
+func Retired(uid string) (Profile, bool) {
+	p, ok := retired[uid]
+	return p, ok
 }
 
 // Get returns the profile for an id from config.toml; Other for "other", false if unknown.

@@ -22,6 +22,8 @@ Remove-Item -Recurse -Force "$stage\desktop" -ErrorAction SilentlyContinue
 Copy-Item -Recurse $Desktop "$stage\desktop"
 Copy-Item "$Core\*.dll" "$stage\bin\"
 Copy-Item "$Core\uni-vpn-core-gui.exe" "$stage\bin\uni-vpn-core.exe"
+# internal/certs for a profile path that is not ASCII (libtunnel.ShippedCAFile).
+Copy-Item "$Core\extra-ca.pem" "$stage\bin\"
 Copy-Item -Recurse -Force "$Core\licenses" "$stage"
 Copy-Item -Recurse "$root\msix\assets" "$stage\assets"
 # The Store wants a.b.c.0, each part at most 65535.

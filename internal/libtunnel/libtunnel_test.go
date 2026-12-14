@@ -9,11 +9,14 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/DavidVinu/uni-vpn/internal/certs"
 	"github.com/DavidVinu/uni-vpn/internal/octunnel"
 	"github.com/DavidVinu/uni-vpn/internal/tunnel"
 )
@@ -314,6 +317,33 @@ func TestLoginOptions(t *testing.T) {
 	}
 }
 
+// The library trusts internal/certs' certificates besides the system's, like the program's
+// --cafile: the same file in the token folder.
+func TestLoginOptionsCAFile(t *testing.T) {
+	for _, dir := range []string{t.TempDir(), ""} {
+		e := &fakeEngine{connect: func(octunnel.Options) (Session, error) { return nil, &octunnel.ExitError{Code: 1} }}
+		tun := newTunnel(tunnel.Config{Host: "vpn.example"}, e)
+		tun.TokenDir = dir
+		if err := tun.Start([]byte("pw"), ""); err != nil {
+			t.Fatal(err)
+		}
+		exited(t, tun)
+		got := e.opts[0].CAFile
+		if dir == "" {
+			if got != "" {
+				t.Fatal(got)
+			}
+			continue
+		}
+		if want := filepath.Join(dir, tunnel.CAFileName); got != want {
+			t.Fatalf("%q, want %q", got, want)
+		}
+		if data, err := os.ReadFile(got); err != nil || !bytes.Equal(data, certs.PEM) {
+			t.Fatal(err, len(data))
+		}
+	}
+}
+
 func TestPasswordIsWipedAfterLogin(t *testing.T) {
 	var password []byte
 	e := &fakeEngine{connect: func(o octunnel.Options) (Session, error) {
@@ -335,5 +365,33 @@ func TestTOTPAppendWithoutSecret(t *testing.T) {
 	var te *tunnel.TOTPSecretError
 	if err := tun.Start([]byte("pw"), ""); err == nil || !errors.As(err, &te) {
 		t.Fatal(err)
+	}
+}
+
+// SC-2: GnuTLS on Windows opens the CA file in the system's code page. A profile folder with
+// other characters (an account named Jürgen) takes the copy the Store package ships next to
+// the core.
+func TestCAFileOfAProfileNotInASCII(t *testing.T) {
+	core := t.TempDir()
+	if err := os.WriteFile(filepath.Join(core, ShippedCAFile), certs.PEM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	executable := func() (string, error) { return filepath.Join(core, "uni-vpn-core.exe"), nil }
+	profile := filepath.Join(t.TempDir(), "Jürgen")
+	if got, want := caFileIn(profile, true, executable), filepath.Join(core, ShippedCAFile); got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	// Elsewhere, and with an ASCII path, the token folder's own.
+	if got, want := caFileIn(profile, false, executable), filepath.Join(profile, tunnel.CAFileName); got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	plain := t.TempDir()
+	if got, want := caFileIn(plain, true, executable), filepath.Join(plain, tunnel.CAFileName); got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
+	// A core whose folder is not ASCII either gets none.
+	elsewhere := func() (string, error) { return filepath.Join(profile, "uni-vpn-core.exe"), nil }
+	if got := caFileIn(profile, true, elsewhere); got != "" {
+		t.Fatal(got)
 	}
 }

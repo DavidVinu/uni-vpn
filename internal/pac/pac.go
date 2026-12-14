@@ -2,7 +2,8 @@
 // It mirrors uni_vpn/pac.py; file format and PAC text must stay identical.
 //
 // The browsers fetch the rule from the daemon (/proxy.pac): listed hosts and their
-// subdomains go via SOCKS5 127.0.0.1:<socks_port>, everything else direct.
+// subdomains go via SOCKS5 127.0.0.1:<socks_port>, everything else direct or via the proxy
+// server the user set by hand (Upstream).
 //
 // Each proxy is given twice, "SOCKS5 127.0.0.1:<port>; SOCKS 127.0.0.1:<port>": Safari (and
 // everything else on CFNetwork, also on iPhone) drops the SOCKS5 keyword without a word and
@@ -14,10 +15,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -144,6 +147,113 @@ func BuildPAC(domains []string, port int) string { return BuildPACOrDirect(domai
 // BuildPACOrDirect is BuildPAC plus hosts that go via the port or, when it refuses, directly
 // ("SOCKS5 127.0.0.1:port; SOCKS 127.0.0.1:port; DIRECT").
 func BuildPACOrDirect(domains, orDirect []string, port int) string {
+	return BuildPACVia(domains, orDirect, port, nil)
+}
+
+// Upstream is the proxy server the user set by hand (a company proxy, Clash, v2rayN). Our rule
+// takes precedence over it, so everything not listed goes there instead of directly.
+type Upstream struct {
+	// HTTP and HTTPS are the rule's answers for http: and https: addresses, such as
+	// "PROXY proxy:8080"; "" goes directly.
+	HTTP, HTTPS string
+	// Bypass goes directly: "<local>" (names without a dot) and hosts, "*" a wildcard.
+	Bypass []string
+}
+
+// WithoutLoops drops the answers that point at one of ports on this computer (Uni VPN's own:
+// set there by mistake, everything would go in a loop). nil when none is left.
+func (up *Upstream) WithoutLoops(ports ...int) *Upstream {
+	if up == nil {
+		return nil
+	}
+	loops := func(answer string) bool {
+		for _, part := range strings.Split(answer, ";") {
+			f := strings.Fields(part)
+			if len(f) != 2 {
+				continue
+			}
+			host, port, err := net.SplitHostPort(f[1])
+			if err != nil {
+				// No port: the default of the kind.
+				host, port = strings.Trim(f[1], "[]"), "80"
+				if strings.HasPrefix(strings.ToUpper(f[0]), "SOCKS") {
+					port = "1080"
+				}
+			}
+			n, _ := strconv.Atoi(port)
+			ip := net.ParseIP(host)
+			name := strings.ToLower(strings.TrimSuffix(host, "."))
+			local := slices.Contains([]string{"localhost", "ip6-localhost", "ip6-loopback"}, name) ||
+				(ip != nil && (ip.IsLoopback() || ip.IsUnspecified()))
+			if slices.Contains(ports, n) && local {
+				return true
+			}
+		}
+		return false
+	}
+	c := *up
+	if loops(c.HTTP) {
+		c.HTTP = ""
+	}
+	if loops(c.HTTPS) {
+		c.HTTPS = ""
+	}
+	if c.HTTP == "" && c.HTTPS == "" {
+		return nil
+	}
+	return &c
+}
+
+// bypassRE: a bypass entry as a regular expression, "" for one that is no host pattern (an
+// address range like 10.0.0.0/8, which would need a DNS lookup).
+func bypassRE(entry string) string {
+	e := strings.ToLower(strings.TrimSpace(entry))
+	if _, rest, ok := strings.Cut(e, "://"); ok {
+		e = rest
+	}
+	if strings.HasPrefix(e, ".") {
+		e = "*" + e
+	}
+	if e == "" || strings.ContainsAny(e, "/ <>") {
+		return ""
+	}
+	return "^" + strings.ReplaceAll(regexp.QuoteMeta(e), `\*`, ".*") + "$"
+}
+
+// upstreamLines ends the rule: past the bypass list to the user's proxy, else directly.
+func upstreamLines(up *Upstream) []string {
+	local := false
+	// This computer itself: Uni VPN's own page and other local programs.
+	patterns := []string{bypassRE("localhost"), bypassRE("127.*"), bypassRE("::1"), bypassRE("[::1]")}
+	for _, e := range up.Bypass {
+		if strings.EqualFold(strings.TrimSpace(e), "<local>") {
+			local = true
+		} else if re := bypassRE(e); re != "" && !slices.Contains(patterns, re) {
+			patterns = append(patterns, re)
+		}
+	}
+	answer := func(proxy string) string {
+		if proxy == "" {
+			return "DIRECT"
+		}
+		return proxy + "; DIRECT"
+	}
+	lines := []string{"  var bypass = " + jsonList(patterns) + ";"}
+	if local {
+		lines = append(lines, `  if (host.indexOf(".") < 0 && host.indexOf(":") < 0) return "DIRECT";`)
+	}
+	return append(lines,
+		"  for (var j = 0; j < bypass.length; j++) {",
+		`    if (new RegExp(bypass[j]).test(host)) return "DIRECT";`,
+		"  }",
+		"  var scheme = url.slice(0, 6).toLowerCase();",
+		`  if (scheme === "https:" || scheme.slice(0, 4) === "wss:") return `+jsonString(answer(up.HTTPS))+";",
+		"  return "+jsonString(answer(up.HTTP))+";")
+}
+
+// BuildPACVia is BuildPACOrDirect where everything else goes via the user's own proxy, when
+// up is not nil.
+func BuildPACVia(domains, orDirect []string, port int, up *Upstream) string {
 	address := "127.0.0.1:" + strconv.Itoa(port)
 	socks := "SOCKS5 " + address + "; SOCKS " + address
 	lines := []string{"function FindProxyForURL(url, host) {"}
@@ -167,7 +277,12 @@ func BuildPACOrDirect(domains, orDirect []string, port int) string {
 		loop("orDirect", socks+"; DIRECT")
 	}
 	loop("domains", socks)
-	lines = append(lines, `  return "DIRECT";`, "}", "")
+	if up != nil {
+		lines = append(lines, upstreamLines(up)...)
+	} else {
+		lines = append(lines, `  return "DIRECT";`)
+	}
+	lines = append(lines, "}", "")
 	return strings.Join(lines, "\n")
 }
 
@@ -280,6 +395,12 @@ func splitLines(s string) []string {
 		lines = append(lines, s[start:])
 	}
 	return lines
+}
+
+// jsonString is one string as jsonList writes it.
+func jsonString(s string) string {
+	list := jsonList([]string{s})
+	return list[1 : len(list)-1]
 }
 
 // jsonList is json.dumps(list_of_str) with Python's defaults (ensure_ascii, ", ").

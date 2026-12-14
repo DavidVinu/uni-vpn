@@ -138,7 +138,7 @@ func newHarness(t *testing.T) *harness {
 			h.proxyCalls = append(h.proxyCalls, port)
 			return h.proxyResult, nil
 		},
-		ProxyUninstall:      func() (string, error) { return "restored", nil },
+		ProxyUninstall:      func(bool) (string, error) { return "restored", nil },
 		OtherAccountListens: func(int) bool { return h.otherListens },
 		StorePassword: func(user, pw string) error {
 			h.stored = append(h.stored, [2]string{user, pw})
@@ -226,6 +226,10 @@ const heidelbergToken = "base32:GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 func TestSetupCreatesEverything(t *testing.T) {
 	posixOnly(t)
 	h := newHarness(t)
+	// The core refused the old password: the new one is tried.
+	refused := filepath.Join(platform.StateDir(), credentials.RefusedName)
+	os.MkdirAll(filepath.Dir(refused), 0o700)
+	os.WriteFile(refused, []byte("ab123\nvpn.example\nx"), 0o600)
 	if code := h.setup(Args{}); code != 0 {
 		t.Fatal(code, h.out.String())
 	}
@@ -244,6 +248,9 @@ func TestSetupCreatesEverything(t *testing.T) {
 	if !reflect.DeepEqual(h.stored, [][2]string{{"ab123", "pw"}}) ||
 		!reflect.DeepEqual(h.storedTOTP, [][2]string{{"ab123", heidelbergToken}}) {
 		t.Fatal(h.stored, h.storedTOTP)
+	}
+	if _, err := os.Stat(refused); err == nil {
+		t.Fatal("the refusal of the old password stays")
 	}
 	h.wantOut(t, "Check code", "Proxy rule registered with the system", "http://127.0.0.1:1081/")
 	recorded := Recorded()
@@ -700,16 +707,22 @@ func TestUninstallRemovesTheRuleLeftOffMarkerFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	var markerAtUninstall error
+	var told bool
 	proxyUninstall := h.s.ProxyUninstall
-	h.s.ProxyUninstall = func() (string, error) {
+	h.s.ProxyUninstall = func(was bool) (string, error) {
 		_, markerAtUninstall = os.Stat(withdrawn)
-		return proxyUninstall()
+		told = was
+		return proxyUninstall(was)
 	}
 	if code := h.uninstall(Args{Yes: true}); code != 0 {
 		t.Fatal(code, h.out.String())
 	}
 	if !os.IsNotExist(markerAtUninstall) {
 		t.Fatal("marker still there when the rule was removed", markerAtUninstall)
+	}
+	// VB-3: an empty setting on Windows is then the withdraw's, and the backup comes back.
+	if !told {
+		t.Fatal("the uninstall was not told the rule was withdrawn")
 	}
 }
 
@@ -996,7 +1009,7 @@ func TestWindowsUninstallWithoutAdminRightsChangesNothing(t *testing.T) {
 	h.setup(Args{})
 	h.s.GOOS = "windows"
 	h.s.IsAdmin = func() bool { return false }
-	h.s.ProxyUninstall = func() (string, error) { t.Fatal("proxy restored"); return "", nil }
+	h.s.ProxyUninstall = func(bool) (string, error) { t.Fatal("proxy restored"); return "", nil }
 	if code := h.uninstall(Args{Yes: true}); code != 1 || h.svc.removed != 0 {
 		t.Fatal(code)
 	}
@@ -1031,7 +1044,7 @@ func TestUninstallFailuresAreReportedNotHidden(t *testing.T) {
 	h := newHarness(t)
 	h.setup(Args{})
 	h.svc.result = false
-	h.s.ProxyUninstall = func() (string, error) { return "failed", nil }
+	h.s.ProxyUninstall = func(bool) (string, error) { return "failed", nil }
 	if code := h.uninstall(Args{}); code != 1 {
 		t.Fatal(code)
 	}
@@ -1073,8 +1086,13 @@ func TestUninstallRemovesAWaitingUpdate(t *testing.T) {
 	staged := filepath.Join(filepath.Dir(app), updater.StagePrefix+"123")
 	os.MkdirAll(filepath.Join(staged, "bin"), 0o755)
 	os.WriteFile(filepath.Join(staged, "bin", "uni-vpn-core"), []byte(""), 0o755)
+	previous := filepath.Join(filepath.Dir(app), updater.PreviousDir)
+	os.MkdirAll(filepath.Join(previous, "files"), 0o755)
 	if code := h.uninstall(Args{}); code != 0 {
 		t.Fatal(code, h.out.String())
+	}
+	if _, err := os.Stat(previous); err == nil {
+		t.Fatal("the copy of the previous version is left behind")
 	}
 	if _, err := os.Stat(staged); err == nil {
 		t.Fatal("the waiting update is left behind")

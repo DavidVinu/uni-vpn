@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // The test binary doubles as the processes the Ctrl+C tests need.
@@ -215,5 +216,32 @@ func TestKillChildrenWithUs(t *testing.T) {
 	// In a fresh test process the job is new; a second call nests another job (Windows 8+).
 	if !KillChildrenWithUs() {
 		t.Fatal("job object not set up")
+	}
+}
+
+// A manual proxy counts only while ProxyEnable is 1.
+func TestProxyManual(t *testing.T) {
+	path := `Software\uni-vpn-test-` + strconv.Itoa(os.Getpid())
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.DeleteKey(registry.CURRENT_USER, path)
+	defer key.Close()
+	key.SetStringValue("ProxyServer", "http=h:1;https=h:2")
+	key.SetStringValue("ProxyOverride", "<local>;*.corp")
+	if server, override := proxyManual(key); server != "" || override != "" {
+		t.Fatal("no ProxyEnable:", server, override)
+	}
+	key.SetDWordValue("ProxyEnable", 0)
+	if server, _ := proxyManual(key); server != "" {
+		t.Fatal("off:", server)
+	}
+	key.SetDWordValue("ProxyEnable", 1)
+	if server, override := proxyManual(key); server != "http=h:1;https=h:2" || override != "<local>;*.corp" {
+		t.Fatal(server, override)
+	}
+	if _, _, err := ProxyManualGet(); err != nil {
+		t.Fatal(err)
 	}
 }

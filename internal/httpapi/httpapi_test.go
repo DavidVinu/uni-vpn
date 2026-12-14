@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/DavidVinu/uni-vpn/internal/sockowner"
 	"time"
 
 	"github.com/DavidVinu/uni-vpn/internal/i18n"
@@ -217,5 +219,66 @@ func TestOwnAccountGetsThePage(t *testing.T) {
 	defer s.Stop()
 	if head, _ := get(t, s, "GET", "/", ""); !strings.HasPrefix(head, "HTTP/1.1 200 ") {
 		t.Fatal(head)
+	}
+}
+
+// SE-1: on Windows another account's program in session 0 gives sockowner.ErrServiceClient
+// unless the system names its account. It gets the PAC file (the system's proxy service fetches
+// it), but no route of the API.
+func TestServiceGetsOnlyThePAC(t *testing.T) {
+	d := &connectDaemon{}
+	s := New(d, "127.0.0.1", 0, nil)
+	s.OtherAccount = func(net.Conn) (bool, error) { return false, sockowner.ErrServiceClient }
+	var seen atomic.Int64
+	s.OtherAccountSeen = func() { seen.Add(1) }
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	for _, req := range [][2]string{{"POST", "/api/connect"}, {"POST", "/api/sync/offer"}, {"GET", "/status.json"}} {
+		if head, _ := get(t, s, req[0], req[1], "X-Uni-VPN: 1\r\nContent-Length: 0\r\n"); !strings.HasPrefix(head, "HTTP/1.1 403 ") {
+			t.Fatal(req, head)
+		}
+	}
+	if d.connected.Load() {
+		t.Fatal("connected")
+	}
+	if head, body := get(t, s, "GET", "/proxy.pac", ""); !strings.HasPrefix(head, "HTTP/1.1 200 ") || !strings.Contains(string(body), "FindProxyForURL") || string(body) == pac.Direct {
+		t.Fatal(head, string(body))
+	}
+	if seen.Load() != 0 {
+		t.Fatal(seen.Load())
+	}
+}
+
+type connectDaemon struct {
+	pacOnly
+	connected atomic.Bool
+}
+
+func (d *connectDaemon) RequestConnect()   { d.connected.Store(true) }
+func (d *connectDaemon) StateName() string { return "idle" }
+
+type againDaemon struct {
+	connectDaemon
+	again atomic.Bool
+}
+
+func (d *againDaemon) RequestConnectAgain() { d.again.Store(true) }
+
+// VC-2: the setup screen's own post ({"auto": true}) is not a click; a plain post is.
+func TestSetupScreenConnectIsNoClick(t *testing.T) {
+	for _, body := range []string{`{"auto": true}`, ``, `{}`, `{"auto": false}`} {
+		d := &againDaemon{}
+		s := New(d, "127.0.0.1", 0, nil)
+		if err := s.Start(); err != nil {
+			t.Fatal(err)
+		}
+		head, _ := get(t, s, "POST", "/api/connect", "X-Uni-VPN: 1\r\nContent-Length: "+strconv.Itoa(len(body))+"\r\n\r\n"+body)
+		s.Stop()
+		auto := body == `{"auto": true}`
+		if !strings.HasPrefix(head, "HTTP/1.1 200 ") || d.again.Load() != auto || d.connected.Load() == auto {
+			t.Fatal(body, head, d.again.Load(), d.connected.Load())
+		}
 	}
 }

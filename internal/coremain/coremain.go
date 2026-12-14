@@ -46,7 +46,13 @@ type Options struct {
 	// Extend fills in daemon options of the caller (updater, app window) right before the
 	// daemon is made.
 	Extend func(log *slog.Logger, o *daemon.Options)
-	// Started runs once the daemon serves its ports.
+	// Trial runs right after the lock is taken, before the log, config.toml or anything else
+	// that a new version could fail at: the updater's count of its starts
+	// (updater.StartTrial). note goes to the log; back means the previous version is in
+	// place again and Run ends with ErrRestart.
+	Trial func() (note string, back bool)
+	// Started runs once the daemon is ready: its ports are open, or another account of this
+	// computer holds the status port.
 	Started func()
 	// Release, when set, receives a function that stops the daemon and frees the lock and
 	// the ports at once, while the daemon may still be ending (a tunnel slow to say goodbye).
@@ -82,14 +88,31 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer lockFile.Close()
+	note, back := "", false
+	if o.Trial != nil {
+		note, back = o.Trial()
+	}
 	log, tail, err := logsetup.Setup(platform.LogFile(), slog.LevelInfo)
 	if err != nil {
+		if back {
+			// The previous version is in place already: it runs at the restart.
+			fmt.Fprintln(os.Stderr, note)
+			return ErrRestart
+		}
 		return err
 	}
 	closeLog := func() {
 		if h, ok := log.Handler().(interface{ Close() error }); ok {
 			h.Close()
 		}
+	}
+	if note != "" {
+		log.Warn(note)
+	}
+	if back {
+		lockFile.Close()
+		closeLog()
+		return ErrRestart
 	}
 	cfgPath := o.ConfigArg
 	if cfgPath == "" {
@@ -120,7 +143,7 @@ func Run(ctx context.Context, o Options) error {
 	if platform.IsWindows {
 		winsys.KillChildrenWithUs()
 		winsys.AllowCtrlCForChildren()
-		if !winsys.IsAdmin() {
+		if !winsys.IsAdmin() && !platform.InProcessOpenConnect {
 			log.Warn("Not running elevated: openconnect cannot create the Wintun adapter")
 		}
 	}

@@ -60,8 +60,9 @@ The core detects its package identity (`platform.Packaged`) and then:
   (`--hidden`), and the window starts the core from the package (`bin\uni-vpn-core.exe daemon`);
 - does not update itself: status `auto_update` is null and Settings hides the switch;
 - switches the rule for the websites on at start, since no setup runs. MSIX redirects a
-  package's own writes to HKCU into a private copy browsers never read, so the rule goes in
-  through `reg.exe`, Windows' own program. Removing the app from Windows leaves the rule: a
+  package's own writes to HKCU into a private copy browsers never read, so the manifest turns
+  that off (`desktop6:RegistryWriteVirtualization`) and the core writes the rule itself; `reg.exe`
+  is the fallback (S mode blocks it). Removing the app from Windows leaves the rule: a
   browser that cannot reach `proxy.pac` goes direct.
 
 The installer from the site stays as it is (Wintun, elevated task) until it is replaced.
@@ -69,7 +70,7 @@ The installer from the site stays as it is (Wintun, elevated task) until it is r
 ### 3. MSIX for the Store
 
 - `packaging/windows/msix/AppxManifest.xml`: core (built without console window), libopenconnect
-  and its DLLs, the app window, licences. Capability `runFullTrust` only.
+  and its DLLs, the app window, licences. Capabilities `runFullTrust` and `unvirtualizedResources`.
 - `packaging/windows/build-msix.ps1` builds it, unsigned; Microsoft signs it on submission.
 - CI (`windows-msix`) installs it on the runner signed with a throwaway certificate and checks:
   the core runs from the package, not elevated, no self-update, the rule reaches the real

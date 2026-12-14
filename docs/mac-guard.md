@@ -27,10 +27,12 @@ of `/dev/console`, not root) asked for the rule with port P and the program that
 rule is off.
 
 - On: every enabled service whose rule is ours (any version) or unset gets
-  `http://127.0.0.1:P/proxy.pac?v=V`.
+  `http://127.0.0.1:P/proxy.pac?v=V`, and so does one with another local tool's address
+  switched off (at 127.0.0.1, as Clash Verge Rev leaves its own; since `GuardVersion` 2). A
+  company's PAC switched off stays off.
 - Off: every service with our rule on gets it switched off (the address stays, as Withdraw
   left it).
-- A setting that is not ours is never touched by the guard. Replacing one stays the user's
+- Any other setting that is not ours is never touched by the guard. Replacing one stays the user's
   step (setup, with an administrator's password where macOS asks), and uninstall puts it back.
 
 So another account's program on the port never gets the browsers of the account at the screen,
@@ -100,10 +102,11 @@ Settings it could not read are read again at the next look.
   `sysproxy.GuardVersion`, which is raised with every change to the guard that must reach every
   Mac): setup and Repair install it before the service starts, with one administrator's
   password (the same macOS dialog as SX-2): `uni-vpn-core guard install` of the account's own
-  copy, as root. There a standard account, which cannot switch the rule off itself, connects
-  only after that Repair: the app says so (`msg.guard_missing`) and offers the button. An
-  administrator's account keeps working as before (it can switch the rule off) until its next
-  Repair or .pkg.
+  copy, as root. Where the guard is missing or older than `sysproxy.GuardSafeVersion` (raised
+  only when an older guard lets another account's program take the rule), a standard account,
+  which cannot switch the rule off itself, connects only after that Repair: the app says so
+  (`msg.guard_missing`) and offers the button. Otherwise, and on an administrator's account,
+  everything keeps working with the older guard until the next Repair or .pkg.
 - Switched off under System Settings, General, Login Items ("Allow in the Background"), the
   guard cannot start, and Repair cannot help: the Mac app says so (`menu.guard_off`) and opens
   that page for an administrator.

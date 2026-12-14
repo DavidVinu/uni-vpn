@@ -184,6 +184,80 @@ console.log(JSON.stringify(cases.map(h => FindProxyForURL("https://" + h + "/", 
 	}
 }
 
+// evalPAC runs the rule in node for each address and returns the answers.
+func evalPAC(t *testing.T, script string, urls []string) []string {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node missing")
+	}
+	list, _ := json.Marshal(urls)
+	script += "\nconsole.log(JSON.stringify(" + string(list) + ".map(u => FindProxyForURL(u, new URL(u).hostname.replace(/^\\[|\\]$/g, \"\")))));\n"
+	out, err := exec.Command(node, "-e", script).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// Without a proxy of the user's the rule is the same as before, byte for byte.
+func TestPACViaNothingIsTheSameRule(t *testing.T) {
+	if BuildPACVia([]string{"a.de"}, []string{"b.de"}, 1080, nil) != BuildPACOrDirect([]string{"a.de"}, []string{"b.de"}, 1080) {
+		t.Fatal("rule changed")
+	}
+	if strings.Contains(BuildPAC([]string{"a.de"}, 1080), "bypass") {
+		t.Fatal("bypass without a proxy")
+	}
+}
+
+// The user's own proxy carries everything not listed, except its bypass list and this computer;
+// the listed websites still go through Uni VPN.
+func TestPACViaUpstream(t *testing.T) {
+	up := &Upstream{HTTP: "PROXY proxy.corp:8080", HTTPS: "PROXY proxy.corp:8443",
+		Bypass: []string{"<local>", "*.Corp.example", ".intra.example", "10.*", "169.254/16", " ", "http://wiki.example"}}
+	script := BuildPACVia([]string{"sogo.uni-heidelberg.de"}, []string{"mfa.uni-heidelberg.de"}, 1080, up)
+	urls := []string{
+		"https://sogo.uni-heidelberg.de/", "https://mfa.uni-heidelberg.de/", "http://ifconfig.me/",
+		"https://ifconfig.me/", "wss://chat.example/", "http://intranet/", "https://a.corp.example/",
+		"https://corp.example/", "https://x.intra.example/", "http://10.1.2.3/", "http://127.0.0.1:1081/",
+		"http://localhost:1081/", "http://[::1]/", "http://wiki.example/", "http://169.254.1.1/",
+	}
+	via := "SOCKS5 127.0.0.1:1080; SOCKS 127.0.0.1:1080"
+	httpUp, httpsUp := "PROXY proxy.corp:8080; DIRECT", "PROXY proxy.corp:8443; DIRECT"
+	want := []string{
+		via, via + "; DIRECT", httpUp,
+		httpsUp, httpsUp, "DIRECT", "DIRECT",
+		httpsUp, "DIRECT", "DIRECT", "DIRECT",
+		"DIRECT", "DIRECT", "DIRECT", httpUp,
+	}
+	if got := evalPAC(t, script, urls); !reflect.DeepEqual(got, want) {
+		t.Fatalf("\n got %q\nwant %q", got, want)
+	}
+}
+
+// Only an http proxy set: https goes directly, as with the system's own setting; no "<local>":
+// plain names go to the proxy too.
+func TestPACViaUpstreamPerScheme(t *testing.T) {
+	up := &Upstream{HTTP: `SOCKS5 h:1; SOCKS h:1`}
+	got := evalPAC(t, BuildPACVia(nil, nil, 1080, up), []string{"http://a.de/", "https://a.de/", "http://intranet/"})
+	want := []string{"SOCKS5 h:1; SOCKS h:1; DIRECT", "DIRECT", "SOCKS5 h:1; SOCKS h:1; DIRECT"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+}
+
+// Text from the system's settings stays a string in the rule.
+func TestPACViaQuotesItsValues(t *testing.T) {
+	up := &Upstream{HTTP: `PROXY a"); x(); ("`, Bypass: []string{`a"b`}}
+	if got := evalPAC(t, BuildPACVia(nil, nil, 1080, up), []string{"http://a.de/"}); got[0] != `PROXY a"); x(); ("; DIRECT` {
+		t.Fatal(got)
+	}
+}
+
 func tempPath(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "domains.txt")
 }
@@ -287,5 +361,31 @@ func TestReadersNeverSeeAHalfWrittenList(t *testing.T) {
 	}
 	if info, err := os.Stat(path); err != nil || (os.PathSeparator == '/' && info.Mode().Perm() != 0o640) {
 		t.Fatal(info.Mode(), err)
+	}
+}
+
+// SB-5: a manual proxy on Uni VPN's own ports would send everything in a loop.
+func TestUpstreamWithoutLoops(t *testing.T) {
+	var none *Upstream
+	if none.WithoutLoops(1080, 1081) != nil {
+		t.Fatal("nil")
+	}
+	for _, c := range []struct {
+		up, want *Upstream
+	}{
+		{&Upstream{HTTP: "PROXY 127.0.0.1:1081", HTTPS: "PROXY 127.0.0.1:1081"}, nil},
+		{&Upstream{HTTP: "SOCKS5 localhost:1080; SOCKS localhost:1080", HTTPS: "SOCKS5 localhost:1080; SOCKS localhost:1080"}, nil},
+		{&Upstream{HTTP: "PROXY [::1]:1081", HTTPS: "PROXY proxy.corp:1081", Bypass: []string{"*.corp"}},
+			&Upstream{HTTPS: "PROXY proxy.corp:1081", Bypass: []string{"*.corp"}}},
+		{&Upstream{HTTP: "SOCKS 127.0.0.1"}, nil},
+		// TA-L7: other names and addresses of this computer.
+		{&Upstream{HTTP: "PROXY 0.0.0.0:1081", HTTPS: "PROXY [::]:1081"}, nil},
+		{&Upstream{HTTP: "PROXY ip6-localhost:1081", HTTPS: "SOCKS5 ip6-loopback:1080"}, nil},
+		{&Upstream{HTTP: "PROXY 127.0.0.1:7890", HTTPS: "PROXY 127.0.0.1:7890"},
+			&Upstream{HTTP: "PROXY 127.0.0.1:7890", HTTPS: "PROXY 127.0.0.1:7890"}},
+	} {
+		if got := c.up.WithoutLoops(1080, 1081); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%+v: %+v", c.up, got)
+		}
 	}
 }

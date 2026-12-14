@@ -24,6 +24,23 @@ $ProgressPreference = "SilentlyContinue"  # Invoke-WebRequest is many times slow
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $Root = $PSScriptRoot
 $AppDir = Join-Path $env:ProgramFiles "uni-vpn"
+# The current Uni VPN: in Program Files (also as seen from 32-bit PowerShell) or the Store's package.
+function Test-UniVpnCore {
+    foreach ($dir in @($env:ProgramFiles, ${env:ProgramW6432}, ${env:ProgramFiles(x86)})) {
+        if ($dir -and (Test-Path (Join-Path $dir "uni-vpn\bin\uni-vpn-core.exe"))) { return $true }
+    }
+    try {
+        $found = @(Get-AppxPackage -PackageTypeFilter Main -ErrorAction Stop | Where-Object {
+            $_.InstallLocation -and (Test-Path (Join-Path $_.InstallLocation "bin\uni-vpn-core.exe")) })
+        return $found.Count -gt 0
+    } catch { return $false }
+}
+# The Go core (uni-vpn-setup.exe) lives in the same folder: this Python-era installer would
+# mirror over it.
+if ((Test-UniVpnCore) -or (Test-Path (Join-Path $Root "bin\uni-vpn-core.exe"))) {
+    Write-Host "The current Uni VPN is installed here; this old installer would break it. See https://vpn.davidvinu.de"
+    exit 1
+}
 
 # openconnect.exe, its libraries and Wintun, built by CI (packaging/windows/build-openconnect.sh).
 # The Windows installer ships the folder; this download is for installs without it.

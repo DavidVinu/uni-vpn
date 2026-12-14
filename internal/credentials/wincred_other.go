@@ -14,3 +14,6 @@ func (nativeCred) Write(string, string, []byte, string) error {
 }
 
 func (nativeCred) Delete(string) bool { return false }
+
+// packaged exists only on Windows, like platform.Packaged.
+func packaged() CredStore { return nativeCred{} }

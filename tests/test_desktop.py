@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import io
 import json
@@ -6,6 +7,7 @@ import plistlib
 import subprocess
 import tempfile
 import unittest
+import urllib.parse
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -51,6 +53,19 @@ class SourcesTests(unittest.TestCase):
 
     def test_linux_shell_compiles(self):
         compile((ROOT / "app" / "linux" / "uni-vpn-app.py").read_text(encoding="utf-8"), "uni-vpn-app.py", "exec")
+
+    def test_linux_shell_reads_an_otpauth_link_in_any_place(self):
+        # do_command_line passes the arguments without the program name (VE-L4).
+        source = (ROOT / "app" / "linux" / "uni-vpn-app.py").read_text(encoding="utf-8")
+        wanted = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name in ("option", "page_from")]
+        scope = {"urllib": urllib}
+        exec(compile(ast.Module(body=wanted, type_ignores=[]), "uni-vpn-app.py", "exec"), scope)
+        link = "otpauth://totp/a?secret=ABC"
+        expected = "#otpauth=" + urllib.parse.quote(link, safe="")
+        self.assertEqual(scope["page_from"]([link]), expected)
+        self.assertEqual(scope["page_from"](["--port", "1081", link]), expected)
+        self.assertEqual(scope["page_from"](["--port", "1081", "--hidden"]), None)
+        self.assertEqual(scope["page_from"](["--page", "#settings"]), "#settings")
 
     def test_mac_background_hint_matches_the_catalogs(self):
         # The Mac app carries these texts itself: they show when the service cannot run.

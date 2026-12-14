@@ -150,6 +150,8 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
     // Whose answer model.pairResult is (it survives turning the phone, like the page).
     val pairOwner = rememberSaveable { UUID.randomUUID().toString() }
     var error by remember { mutableStateOf<String?>(null) }
+    // Finish was tapped while nothing connected: the last page does not say "All set".
+    var notConnected by rememberSaveable { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) } // Next again with the same mistake: read out again
     fun fail(text: String) { error = text; attempt++ }
 
@@ -173,6 +175,7 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
 
     fun go(next: Int) {
         error = null
+        notConnected = false
         step = next
     }
 
@@ -278,7 +281,7 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
     if (step == CONNECTING && model.setupSentAt > 0) {
         val state = status.optString("state")
         val settled = System.currentTimeMillis() - model.setupSentAt > 1500
-        LaunchedEffect(state, settled, status.optBoolean("busy")) {
+        LaunchedEffect(state, settled, status.optBoolean("busy"), status.optBoolean("tries_over")) {
             when {
                 state == "connected" -> {
                     model.setupSentAt = 0
@@ -290,9 +293,10 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
                     step = if (totp && needsTotp) SECOND_FACTOR else SIGN_IN
                     error = model.strings.message(status.optString("message"), status.optJSONObject("message_t"))
                 }
-                state == "idle" && !status.optBoolean("busy") && settled -> {
+                // Not a click: once a click's tries are over the core waits for one.
+                state == "idle" && !status.optBoolean("busy") && settled && !status.optBoolean("tries_over") -> {
                     model.setupSentAt = System.currentTimeMillis()
-                    model.post("/api/connect")
+                    model.post("/api/connect", JSONObject().put("auto", true))
                 }
             }
         }
@@ -534,11 +538,17 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                CircularProgressIndicator()
-                Text(model.t("look.connecting"), style = MaterialTheme.typography.headlineSmall)
                 val state = status.optString("state")
-                val stuck = state in setOf("offline", "blocked", "error")
-                val text = if (stuck || status.optString("message_id") == "waiting_for_code") {
+                // A click's tries are over and nothing tries any more: why, and the tap to try again.
+                val settled = model.setupSentAt > 0 && System.currentTimeMillis() - model.setupSentAt > 1500
+                val over = state == "idle" && status.optBoolean("tries_over") && settled
+                val stuck = state in setOf("offline", "blocked", "error") || over
+                val last = status.optJSONObject("last_error")?.optString("message").orEmpty()
+                if (!over) CircularProgressIndicator()
+                Text(model.t(if (over) "look.idle" else "look.connecting"), style = MaterialTheme.typography.headlineSmall)
+                val text = if (over && last.isNotEmpty()) {
+                    model.strings.fromEnglish(last)
+                } else if (stuck || status.optString("message_id") == "waiting_for_code") {
                     model.strings.message(status.optString("message"), status.optJSONObject("message_t"))
                 } else {
                     model.t("setup.waiting")
@@ -549,8 +559,22 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
                     Text(text, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
+                if (over) {
+                    Button(onClick = {
+                        model.setupSentAt = System.currentTimeMillis()
+                        scope.launch { model.post("/api/connect") }
+                    }) { Text(model.t("main.try_again")) }
+                }
                 if (stuck && model.setupSentAt > 0) {
-                    TextButton(onClick = { model.setupSentAt = 0; if (model.changingAccount) finishChange() else go(DONE) }) {
+                    TextButton(onClick = {
+                        model.setupSentAt = 0
+                        if (model.changingAccount) {
+                            finishChange()
+                        } else {
+                            go(DONE)
+                            notConnected = true
+                        }
+                    }) {
                         Text(model.t("setup.finish"))
                     }
                 }
@@ -561,14 +585,15 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Ok, modifier = Modifier.size(72.dp))
+                // Finish while nothing connected (the tries are over): not "All set".
+                if (!notConnected) Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Ok, modifier = Modifier.size(72.dp))
                 // Read out when it comes up by itself (connected, a pairing code, the one code), like
                 // the page's focus on its heading.
-                Text(model.t("setup.all_set"), style = MaterialTheme.typography.headlineMedium,
+                Text(model.t(if (notConnected) "look.idle" else "setup.all_set"), style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 val hasDomains = (status.optJSONArray("domains")?.length() ?: 0) > 0
                 Text(
-                    model.t(if (hasDomains) "setup.all_set_sub" else "setup.all_set_no_domains"),
+                    model.t(if (!hasDomains) "setup.all_set_no_domains" else if (notConnected) "setup.not_connected_sub" else "setup.all_set_sub"),
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

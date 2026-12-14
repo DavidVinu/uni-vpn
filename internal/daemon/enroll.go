@@ -48,6 +48,7 @@ type enrollJob struct {
 	err    *i18n.Text // why it failed, or a hint at the code stage
 	codes  chan string
 	cancel context.CancelFunc
+	since  float64 // wall clock at the start
 }
 
 func (j *enrollJob) running() bool { return j.stage != EnrollDone && j.stage != EnrollFailed }
@@ -120,12 +121,12 @@ func (d *Daemon) startEnrollLocked(code, portal string) {
 		d.enrollJob.cancel()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), enrollTimeout)
-	job := &enrollJob{stage: EnrollConnecting, codes: make(chan string, 1), cancel: cancel}
+	job := &enrollJob{stage: EnrollConnecting, codes: make(chan string, 1), cancel: cancel, since: d.wall()}
 	if d.state == Connected {
 		job.codes <- code
 		job.stage = EnrollWorking
 	} else {
-		d.onceCode = code
+		d.onceCode, d.onceCodeWall, d.onceCodeAt = code, d.wall(), d.mono()
 		if d.state.final() {
 			// The last attempt's verdict (a refused code, say) is not this code's: runEnroll may
 			// look before the connect starts.
@@ -193,7 +194,7 @@ func (e *enrollError) Error() string { return e.cause }
 func failWith(text *i18n.Text, cause string) error { return &enrollError{text, cause} }
 
 // waitConnected waits until the tunnel is up; a refused sign-in ends the setup with the reason.
-func (d *Daemon) waitConnected(ctx context.Context) error {
+func (d *Daemon) waitConnected(ctx context.Context, job *enrollJob) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for {
@@ -206,6 +207,15 @@ func (d *Daemon) waitConnected(ctx context.Context) error {
 			}
 			return failWith(messageText(d.message), d.message.Text)
 		case d.state == Idle && !d.loopRunning && d.onceCode == "":
+			// The attempt with the code failed for a reason that is not the code (the gateway
+			// answered with an error): that reason, and what to do. Nothing tries again, and
+			// the code is used up.
+			if e := d.lastError; e != nil && e.at >= job.since {
+				if m := messages.ByText(e.message); m.ID != "" {
+					text := i18n.T("enroll.not_connected", "reason", m.Reason())
+					return failWith(&text, "not connected: "+m.Text)
+				}
+			}
 			return failWith(textOf("enroll.failed"), "stopped before connecting")
 		case d.state == Error && !d.loopRunning && d.onceCode == "":
 			// Given up for good (openconnect missing, not elevated): the reason and its Repair.
@@ -251,7 +261,7 @@ func description() string {
 }
 
 func (d *Daemon) enroll(ctx context.Context, job *enrollJob, portal string) error {
-	if err := d.waitConnected(ctx); err != nil {
+	if err := d.waitConnected(ctx, job); err != nil {
 		return err
 	}
 	d.mu.Lock()

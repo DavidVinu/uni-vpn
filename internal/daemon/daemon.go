@@ -137,12 +137,17 @@ type Options struct {
 	ProxyRefresh func(httpPort int)
 	// ProxyUnversioned: the system has the rule's plain address (sysproxy.Unversioned).
 	ProxyUnversioned func(httpPort int) bool
-	// ProxyCover gives the rule to network services added since the install (sysproxy.Cover).
+	// ProxyCover gives the rule to network services added since the install (sysproxy.Cover),
+	// withdrawn when portHeld or setup switched it off.
 	ProxyCover func(httpPort int)
 	// ProxyWithdraw switches the rule off while another account holds the status port
-	// (sysproxy.Withdraw); ProxyInstall puts it back (sysproxy.Install).
+	// (sysproxy.Withdraw); ProxyInstall puts it back (sysproxy.Install), withdrawn when
+	// portHeld or setup switched it off (sysproxy.WithdrawnName).
 	ProxyWithdraw func(httpPort int) bool
-	ProxyInstall  func(httpPort int)
+	ProxyInstall  func(httpPort int, withdrawn bool) (string, error)
+	// ManualProxy is the proxy server the user set by hand, which the rule passes everything
+	// else to (sysproxy.ManualProxy); nil for none.
+	ManualProxy func() *pac.Upstream
 	// OtherAccountListens: a program of another account of this computer accepts on
 	// 127.0.0.1:port (sockowner.OtherAccountListens).
 	OtherAccountListens func(port int) bool
@@ -155,7 +160,7 @@ type Options struct {
 	// Elevated is is_admin() on Windows, nil elsewhere (status "elevated": null).
 	Elevated func() *bool
 	// Unguarded: a standard account of a Mac where the guard of the proxy rule does not run, or
-	// is older than sysproxy.GuardVersion (set up before it came, docs/mac-guard.md): this
+	// is older than sysproxy.GuardSafeVersion (set up before it came, docs/mac-guard.md): this
 	// account cannot switch the rule off while another account's program holds the status port,
 	// so it connects only after Repair.
 	Unguarded func() bool
@@ -212,8 +217,13 @@ type Daemon struct {
 	totpRetried   bool   // a rejected one-time code was tried again with the next one
 	signedIn      [2]int // secretsGen+1 and accountGen+1 of the last sign-in that went through
 	explicit      bool
+	autoAgain     bool    // the explicit try is the setup screen's ask-again, not a click
+	explicitWall  float64 // wall clock of the last Connect click
+	lockedAgain   bool    // a page load read the keyring again after it was locked
+	triesOver     bool    // a click had its tries: the setup screen does not click again
 	demandUntil   float64
 	lastActivity  float64
+	activityWall  float64 // wall clock of the last use: before or after a sleep
 	connectCount  int
 	lastOTPStep   int64
 	hasOTPStep    bool
@@ -236,6 +246,7 @@ type Daemon struct {
 	http          *httpapi.Server
 	httpWaiting   *httpapi.Server // its port was taken at the start; the ticker tries again
 	heldByOther   bool            // portHeld found another account's program on that port
+	ruleRefused   string          // installRule's last refusal, "" after it worked
 	// socksTaken: another program holds the SOCKS port, so the rule sends everything directly
 	// (whatever listens there would get the browser's connections).
 	socksTaken bool
@@ -246,8 +257,10 @@ type Daemon struct {
 	coverSoon float64
 	// The automatic second factor (enroll.go): its run, and the code from the user's app the
 	// next connect signs in with instead of the stored secret.
-	enrollJob *enrollJob
-	onceCode  string
+	enrollJob    *enrollJob
+	onceCode     string
+	onceCodeWall float64 // when it was typed
+	onceCodeAt   float64 // the same on the monotonic clock: a clock set back does not make it younger
 	// offlineAt is when the last probe found no network. A page load probes again only
 	// offlineRecheck seconds later, so a page with many requests does not probe for each one.
 	offlineAt      float64
@@ -357,7 +370,11 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 		}
 	}
 	if opts.ProxyCover == nil {
-		opts.ProxyCover = sysproxy.Cover
+		opts.ProxyCover = func(port int) {
+			sys := sysproxy.Default()
+			sys.Withdrawn = d.ruleWithdrawn()
+			sys.Cover(port, "")
+		}
 		if platform.IsAndroid || platform.IsIOS {
 			opts.ProxyCover = func(int) {}
 		}
@@ -369,9 +386,28 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 		}
 	}
 	if opts.ProxyInstall == nil {
-		opts.ProxyInstall = func(port int) { sysproxy.Install(port, "") }
+		opts.ProxyInstall = func(port int, withdrawn bool) (string, error) {
+			sys := sysproxy.Default()
+			sys.Withdrawn = withdrawn
+			return sys.Install(port, "")
+		}
+		if platform.Packaged {
+			opts.ProxyInstall = func(port int, withdrawn bool) (string, error) {
+				return sysproxy.InstallOnce(port, "", withdrawn)
+			}
+			// Which way reached the browsers (packaging/windows/test-msix.ps1 checks it).
+			winsys.ProxyWritten = func(how string) {
+				d.logf(slog.LevelInfo, "The rule for the websites is written (%s)", how)
+			}
+		}
 		if platform.IsAndroid || platform.IsIOS {
-			opts.ProxyInstall = func(int) {}
+			opts.ProxyInstall = func(int, bool) (string, error) { return "ok", nil }
+		}
+	}
+	if opts.ManualProxy == nil {
+		opts.ManualProxy = sysproxy.ManualProxy
+		if platform.IsAndroid || platform.IsIOS {
+			opts.ManualProxy = func() *pac.Upstream { return nil }
 		}
 	}
 	if opts.OtherAccountListens == nil {
@@ -429,8 +465,7 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 			if !platform.IsMacOS {
 				return false
 			}
-			_, current := sysproxy.GuardState(sysproxy.AskGuard)
-			return !current && standardMacAccount()
+			return !sysproxy.GuardSafe(sysproxy.AskGuard) && standardMacAccount()
 		}
 	}
 	if opts.SyncRelay == "" {
@@ -454,6 +489,12 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 		d.logf(slog.LevelError, "Configuration error: %s", opts.ConfigError)
 		d.mu.Lock()
 		d.set(Error, messages.SettingsBroken)
+		d.mu.Unlock()
+	} else if m, ok := d.refusedBefore(); ok {
+		// Each new core (login, update, Repair) would send it again: one more failed sign-in.
+		d.logf(slog.LevelInfo, "The password was refused before, waiting for a new one")
+		d.mu.Lock()
+		d.set(AuthFailed, m)
 		d.mu.Unlock()
 	}
 	return d
@@ -630,7 +671,7 @@ func (d *Daemon) noteActivity() {
 
 func (d *Daemon) noteActivityLocked() {
 	now := d.mono()
-	d.lastActivity = now
+	d.lastActivity, d.activityWall = now, d.wall()
 	d.demandUntil = math.Max(d.demandUntil, now+d.cfg.DemandWindow)
 }
 
@@ -687,7 +728,12 @@ func (d *Daemon) Status() (pyjson.Object, error) {
 	}
 	var lastErr any
 	if d.lastError != nil {
-		lastErr = pyjson.O("message", d.lastError.message, "at", d.lastError.at)
+		// Shown only once nothing tries again: the reason without "Uni VPN tries again.".
+		text := d.lastError.message
+		if m := messages.ByText(text); m.ID != "" {
+			text = m.Reason().String()
+		}
+		lastErr = pyjson.O("message", text, "at", d.lastError.at)
 	}
 	tail := d.opts.LogTail()
 	if len(tail) > 30 {
@@ -755,12 +801,15 @@ func (d *Daemon) Status() (pyjson.Object, error) {
 		"authgroup", cfg.Authgroup,
 		// The app windows show the page only when this is the id in the instance file.
 		"instance", d.instance,
+		// A click's tries are over: the setup screens wait for the next click.
+		"tries_over", d.triesOver && !d.loopRunning,
 	), nil
 }
 
 // actionLocked is the fix the app offers for the current message, "" if there is none.
+// The Windows package has no installer to run again: no Repair there.
 func (d *Daemon) actionLocked() string {
-	if d.repairingLocked() {
+	if d.repairingLocked() || (platform.Packaged && d.message.Action == "repair") {
 		return ""
 	}
 	return d.message.Action
@@ -771,6 +820,11 @@ func (d *Daemon) actionLocked() string {
 func (d *Daemon) shownLocked() messages.Message {
 	if d.message.Action == "repair" && d.repairingLocked() {
 		return messages.Repairing
+	}
+	// No Repair in the Windows package, and there a start fails only for want of a free local
+	// port (libtunnel).
+	if platform.Packaged && (d.message == messages.StartFailed || d.message == messages.ProgramMissing) {
+		return messages.PortInUse
 	}
 	return d.message
 }
@@ -999,7 +1053,7 @@ func (d *Daemon) completeSetup(user, password, token, university string, overrid
 		}
 	}
 	d.mu.Lock()
-	before, _ := d.ruleLocked()
+	before, _ := d.ruleLocked(nil)
 	config.CopyProfile(d.cfg, &profile)
 	port := d.cfg.HTTPPort
 	d.switching = false
@@ -1012,7 +1066,7 @@ func (d *Daemon) completeSetup(user, password, token, university string, overrid
 	d.needsSetup = false
 	d.configError = ""
 	// Another university's websites (no list of the user's own), or its portal: a new rule.
-	after, _ := d.ruleLocked()
+	after, _ := d.ruleLocked(nil)
 	newRule := before != after
 	if once {
 		d.startEnrollLocked(code, profile.MFAPortalURL)
@@ -1053,8 +1107,77 @@ func (d *Daemon) NoteCodeShown() {
 // signedInName: the account (user and gateway) whose password signed in last, for the next core.
 const signedInName = "signed-in"
 
-// forgetSignIn: the password or the account changed, the next core knows no sign-in with it.
-func (d *Daemon) forgetSignIn() { _ = os.Remove(filepath.Join(d.opts.TokenDir, signedInName)) }
+// forgetSignIn: the password or the account changed, the next core knows no sign-in with it,
+// nor a refusal.
+func (d *Daemon) forgetSignIn() {
+	_ = os.Remove(filepath.Join(d.opts.TokenDir, signedInName))
+	d.forgetRefusal()
+}
+
+// passwordRefused: the gateway's "Login failed." on the password, which the next core keeps.
+// Not AuthRejected: openconnect's exit code 1 alone gives it, also after the password was accepted.
+// Not TOTPRejected: a refused code can have a cause that passes (a clock not yet set, another
+// device that took the window), so the next core tries again.
+func passwordRefused(m messages.Message) bool {
+	return m == messages.PasswordRejected || m == messages.AppendRejected
+}
+
+func (d *Daemon) forgetRefusal() {
+	_ = os.Remove(filepath.Join(d.opts.TokenDir, credentials.RefusedName))
+}
+
+// refusedBefore: the verdict a core before this one had on this account's password.
+func (d *Daemon) refusedBefore() (messages.Message, bool) {
+	b, err := os.ReadFile(filepath.Join(d.opts.TokenDir, credentials.RefusedName))
+	if err != nil {
+		return messages.Message{}, false
+	}
+	user, rest, _ := strings.Cut(string(b), "\n")
+	host, text, _ := strings.Cut(rest, "\n")
+	m := messages.ByText(text)
+	return m, user == d.cfg.User && host == d.cfg.Host && passwordRefused(m) && !d.signedInSince()
+}
+
+// signedInSince: a sign-in after the refusal, by a version that does not know the file (one
+// a rollback went back to), means a new password signed in.
+func (d *Daemon) signedInSince() bool {
+	refused, err := os.Stat(filepath.Join(d.opts.TokenDir, credentials.RefusedName))
+	if err != nil {
+		return false
+	}
+	signedIn, err := os.Stat(filepath.Join(d.opts.TokenDir, signedInName))
+	return err == nil && signedIn.ModTime().After(refused.ModTime())
+}
+
+// codeRefusedName notes that the gateway refused the code from the stored secret: "1" by a core
+// that also tried the next code, "2" by the next core too, which is then refused for good.
+// privacyIDEA counts each refused code against all of the user's tokens and locks them after
+// about ten. It holds a hash of the account and the secret, never the secret: another secret
+// makes it void.
+const codeRefusedName = "code-refused"
+
+func (d *Daemon) codeFingerprint(secret string) string {
+	sum := sha256.Sum256([]byte("uni-vpn code-refused\n" + d.cfg.User + "\n" + d.cfg.Host + "\n" + secret))
+	return hex.EncodeToString(sum[:16])
+}
+
+// codeRefusedBefore: how many cores in a row the gateway refused this secret's code (0 to 2).
+func (d *Daemon) codeRefusedBefore(secret string) int {
+	b, err := os.ReadFile(filepath.Join(d.opts.TokenDir, codeRefusedName))
+	if err != nil {
+		return 0
+	}
+	sum, times, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+	if n, err := strconv.Atoi(times); err == nil && sum == d.codeFingerprint(secret) {
+		return min(max(n, 0), 2)
+	}
+	return 0
+}
+
+func (d *Daemon) noteCodeRefused(secret string, times int) {
+	_ = os.WriteFile(filepath.Join(d.opts.TokenDir, codeRefusedName),
+		[]byte(d.codeFingerprint(secret)+"\n"+strconv.Itoa(times)), 0o600)
+}
 
 // otpStepName keeps the last used code window for the next core in the state folder.
 const otpStepName = "otp-step"
@@ -1087,11 +1210,13 @@ func (d *Daemon) secretsChanged() {
 	d.mu.Unlock()
 }
 
-// PAC is the proxy rule for the browsers.
+// PAC is the proxy rule for the browsers. It reads the user's own proxy server before taking
+// the lock: that can run a program. One on our own ports is none.
 func (d *Daemon) PAC() (string, error) {
+	up := d.opts.ManualProxy()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.ruleLocked()
+	return d.ruleLocked(up.WithoutLoops(d.cfg.SocksPort, d.cfg.HTTPPort))
 }
 
 // vpnOnlyPortals: universities whose MFA portal opens only on the university network or over
@@ -1103,7 +1228,8 @@ var vpnOnlyPortals = map[string]bool{"heidelberg": true, "w-hs": true}
 
 // ruleLocked is the proxy rule. The portal comes first, also when the list covers it
 // (uni-heidelberg.de, the help's example): only it goes directly when Uni VPN refuses.
-func (d *Daemon) ruleLocked() (string, error) {
+// Everything else goes via up, the user's own proxy server, when not nil.
+func (d *Daemon) ruleLocked(up *pac.Upstream) (string, error) {
 	domains, err := pac.ReadDomains(d.opts.DomainsPath, d.cfg.DefaultDomains)
 	if err != nil {
 		return "", err
@@ -1113,9 +1239,12 @@ func (d *Daemon) ruleLocked() (string, error) {
 		portal = []string{host}
 	}
 	if d.socksTaken {
+		if up != nil {
+			return pac.BuildPACVia(nil, nil, d.cfg.SocksPort, up), nil
+		}
 		return pac.Direct, nil
 	}
-	return pac.BuildPACOrDirect(domains, portal, d.cfg.SocksPort), nil
+	return pac.BuildPACVia(domains, portal, d.cfg.SocksPort, up), nil
 }
 
 // directHosts: what a browser still reaches when Uni VPN refuses, as the rule's "; DIRECT"
@@ -1382,9 +1511,10 @@ func (d *Daemon) Run() {
 	d.http = server
 	d.mu.Unlock()
 	d.bindForwarder()
-	if platform.Packaged && server != nil {
-		// No setup runs in the Windows package: the rule for the websites goes on here.
-		d.opts.ProxyInstall(httpPort)
+	if platform.Packaged && server != nil && !d.ruleWithdrawn() {
+		// No setup runs in the Windows package: the rule for the websites goes on here (after
+		// a withdraw, reinstateRule puts it back).
+		d.installRule(httpPort, false)
 	}
 	if ready := d.opts.ReadyFile; ready != "" {
 		// Left by a core that was killed (the iPhone ends an extension over its memory limit):
@@ -1513,7 +1643,12 @@ func (d *Daemon) bindForwarder() {
 	}
 	if retry {
 		d.logf(slog.LevelInfo, "SOCKS port %d is free again", port)
-		d.set(Idle, messages.NotConnected)
+		if m, ok := d.refusedBefore(); ok {
+			// A refusal kept from the last core stays: a page load would send it again.
+			d.set(AuthFailed, m)
+		} else {
+			d.set(Idle, messages.NotConnected)
+		}
 		if d.onceCode != "" {
 			// The one-code setup waited for the port (requestConnectLocked): it goes on now.
 			d.requestConnectLocked()
@@ -1546,6 +1681,11 @@ func (d *Daemon) bindHTTP() {
 	d.mu.Lock()
 	d.http, d.httpWaiting, d.heldByOther = server, nil, false
 	d.mu.Unlock()
+	if platform.Packaged && !d.ruleWithdrawn() {
+		// Run left it off while the port was busy, and no setup put it on.
+		d.installRule(server.Port, false)
+		return
+	}
 	d.reinstateRule(server.Port)
 }
 
@@ -1563,11 +1703,18 @@ func (d *Daemon) portHeld(port int) {
 	d.heldByOther = true
 	d.mu.Unlock()
 	d.writeInstance(d.instance, httpapi.OtherAccountWindow(language))
-	if !d.opts.ProxyWithdraw(port) {
-		return
-	}
-	if err := os.WriteFile(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName), nil, 0o600); err != nil {
+	// The marker first: a core ended in between still finds it at its next start.
+	marker := filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName)
+	_, err := os.Stat(marker)
+	had := err == nil
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
 		d.logf(slog.LevelError, "Could not write %s: %s", sysproxy.WithdrawnName, err)
+	}
+	if !d.opts.ProxyWithdraw(port) {
+		if !had {
+			os.Remove(marker)
+		}
+		return
 	}
 	d.logf(slog.LevelWarn, "Another account of this computer holds the status port %d: the rule for the websites is off until it is free", port)
 	// On macOS the setting is the computer's: the uni-vpn that holds the port switches it on
@@ -1652,15 +1799,56 @@ func knock(port int) {
 }
 
 // reinstateRule puts back the rule that portHeld switched off, or setup left off, once the
-// status port is ours (sysproxy.WithdrawnName).
+// status port is ours (sysproxy.WithdrawnName). A failed setting keeps the marker, so the next
+// tick tries again (a session bus not ready yet at login). On macOS Cover puts the rule back,
+// and a standard account's refusal would only repeat. No setting to write ("unavailable": no
+// gsettings and no KDE) has nothing to put back.
 func (d *Daemon) reinstateRule(port int) {
-	marker := filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName)
-	if _, err := os.Stat(marker); err != nil {
+	if !d.ruleWithdrawn() {
 		return
 	}
-	d.opts.ProxyInstall(port)
-	os.Remove(marker)
-	d.logf(slog.LevelInfo, "The status port is this account's again: the rule for the websites is on again")
+	result, ok := d.installRule(port, true)
+	if !ok && !platform.IsMacOS {
+		return
+	}
+	os.Remove(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName))
+	switch {
+	case !ok, result == "unavailable":
+	case result == "kept":
+		// The Store package keeps another rule the user chose since.
+		d.logf(slog.LevelInfo, "The status port is this account's again: another rule for the websites stays")
+	default:
+		d.logf(slog.LevelInfo, "The status port is this account's again: the rule for the websites is on again")
+	}
+}
+
+// installRule puts the rule for the websites on (opts.ProxyInstall) and logs when the system
+// refused it, for example Windows in S mode refusing reg.exe to the Store package; the same
+// refusal again is not logged again.
+func (d *Daemon) installRule(port int, withdrawn bool) (string, bool) {
+	result, err := d.opts.ProxyInstall(port, withdrawn)
+	failed := err != nil || result == "failed"
+	if failed && err == nil {
+		err = errors.New(result)
+	}
+	why := ""
+	if failed {
+		why = err.Error()
+	}
+	d.mu.Lock()
+	again := why == d.ruleRefused
+	d.ruleRefused = why
+	d.mu.Unlock()
+	if failed && !again {
+		d.logf(slog.LevelError, "Could not put the rule for the websites on: %s", err)
+	}
+	return result, !failed
+}
+
+// ruleWithdrawn: portHeld or setup switched the rule off (sysproxy.WithdrawnName).
+func (d *Daemon) ruleWithdrawn() bool {
+	_, err := os.Stat(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName))
+	return err == nil
 }
 
 // --- Demand ------------------------------------------------------------------
@@ -1673,7 +1861,7 @@ func (d *Daemon) acquire(ctx context.Context) (int, bool) {
 		d.mu.Unlock()
 		return 0, false
 	}
-	deadline := d.mono() + d.cfg.ClientWait
+	deadline, asked := d.mono()+d.cfg.ClientWait, d.wall()
 	woke := false
 	for {
 		state := d.state
@@ -1681,6 +1869,13 @@ func (d *Daemon) acquire(ctx context.Context) (int, bool) {
 			port := d.tun.Port()
 			d.mu.Unlock()
 			return port, true
+		}
+		if state == Keyring && d.message == messages.KeyringLocked && !d.lockedAgain && d.since < asked {
+			// Unlocked after the wait ran out (a slow password at the prompt): the next page load
+			// reads it once more. Locked again, it waits for Try again.
+			d.lockedAgain = true
+			d.set(Idle, messages.NotConnected)
+			continue
 		}
 		if state.final() {
 			d.mu.Unlock()
@@ -1794,6 +1989,18 @@ func (d *Daemon) RequestConnect() {
 	d.requestConnectLocked()
 }
 
+// RequestConnectAgain is the setup screen asking again because nothing is trying (the core
+// restarted, a sleep ended the try). Not once a click's tries are over: only a click then.
+func (d *Daemon) RequestConnectAgain() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.triesOver {
+		return
+	}
+	d.requestConnectLocked()
+	d.autoAgain = true
+}
+
 func (d *Daemon) requestConnectLocked() {
 	if d.configError != "" {
 		return
@@ -1803,7 +2010,9 @@ func (d *Daemon) requestConnectLocked() {
 		// ticker's retry would report the port over its state. port_in_use stays.
 		return
 	}
-	d.explicit = true
+	d.explicit, d.explicitWall, d.autoAgain = true, d.wall(), false
+	d.lockedAgain, d.triesOver = false, false
+	d.forgetRefusal() // tried again on purpose
 	d.failures, d.totpRetried = 0, false
 	if d.state.final() || d.state.retry() {
 		d.set(Idle, messages.NotConnected)
@@ -1852,6 +2061,11 @@ func (d *Daemon) keyringFailed(err error) error {
 	if errors.As(err, &none) {
 		d.logf(slog.LevelWarn, "%s", none.Msg)
 		return i18n.T(messages.KeyPrefix + messages.KeyringMissing.ID)
+	}
+	var locked *credentials.LockedError
+	if errors.As(err, &locked) {
+		d.logf(slog.LevelWarn, "%s", locked.Msg)
+		return i18n.T(messages.KeyPrefix + messages.KeyringLocked.ID)
 	}
 	var ke *credentials.KeyringError
 	if !errors.As(err, &ke) {
@@ -1919,6 +2133,9 @@ func isASCII(b []byte) (int, bool) {
 	}
 	return 0, true
 }
+
+// onceCodeLife: seconds a typed code is sent for. Its window is 30 s, gateways take one more.
+const onceCodeLife = 60
 
 // connectLoop is _connect_loop; mu is held on entry and exit, and released around every
 // blocking call. After each of them a cancelled ctx ends the loop at once, like a
@@ -2025,6 +2242,15 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			}
 			return
 		}
+		if d.onceCode != "" && (d.wall()-d.onceCodeWall > onceCodeLife || d.mono()-d.onceCodeAt > onceCodeLife) {
+			// Typed long ago (offline meanwhile, Cisco in the way): expired, and the gateway
+			// would count one more failure. The setup asks for a new one. Old by either clock:
+			// the monotonic one stops while the computer sleeps, the wall clock can be set back.
+			d.logf(slog.LevelInfo, "The typed one-time code is too old, not sending it")
+			d.onceCode = ""
+			d.explicit = false
+			break
+		}
 		secret := ""
 		if cfg.NeedsTOTP() && d.onceCode != "" {
 			// A code the user typed from their app (enroll.go): it signs in once.
@@ -2091,6 +2317,16 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 				}
 			}
 			continue
+		}
+		codeRefused := 0
+		if _, once := tunnel.IsOnce(secret); secret != "" && !once {
+			codeRefused = d.codeRefusedBefore(secret)
+		}
+		if codeRefused >= 2 && (!d.explicit || d.autoAgain) {
+			// Refused by the last two cores: only a click or another secret tries it again.
+			d.logf(slog.LevelInfo, "The one-time code was refused before, waiting for a new secret")
+			d.final(AuthFailed, messages.TOTPRejected)
+			return
 		}
 		d.set(Connecting, messages.Connecting)
 		tun, err := d.opts.TunnelFactory()
@@ -2170,14 +2406,14 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			}
 			d.tun = nil
 			if tun.StoppedByUs() && d.state == Disconnecting {
-				d.afterStop()
+				d.afterStop(false)
 			}
 			continue
 		}
 		if !ready {
 			if tun.StoppedByUs() {
 				d.tun = nil
-				d.afterStop()
+				d.afterStop(false)
 				continue // a RequestConnect in the meantime takes effect via hasDemand()
 			}
 			var state State
@@ -2205,7 +2441,9 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 				// password signed in before.
 				codeOnly := message == messages.TOTPRejected ||
 					message == messages.AppendRejected && d.signedIn == [2]int{generation + 1, account + 1}
-				if _, once := tunnel.IsOnce(secret); codeOnly && freshCode && !once && !d.totpRetried {
+				// Not when the last core was refused too: one code per core then.
+				_, once := tunnel.IsOnce(secret)
+				if codeOnly && freshCode && !once && !d.totpRetried && codeRefused == 0 {
 					d.totpRetried = true
 					d.logf(slog.LevelInfo, "One-time code rejected, trying once more with the next one")
 					continue
@@ -2214,6 +2452,13 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 					// Also refused with a new code: the password is what changed, no more retries.
 					d.signedIn = [2]int{}
 					d.forgetSignIn()
+				}
+				if passwordRefused(message) {
+					_ = os.WriteFile(filepath.Join(d.opts.TokenDir, credentials.RefusedName),
+						[]byte(d.cfg.User+"\n"+d.cfg.Host+"\n"+message.Text), 0o600)
+				}
+				if message == messages.TOTPRejected && !once {
+					d.noteCodeRefused(secret, min(codeRefused+1, 2))
 				}
 				d.final(state, message)
 				return
@@ -2235,7 +2480,12 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		}
 
 		d.failures, d.totpRetried, d.signedIn = 0, false, [2]int{generation + 1, account + 1}
+		d.lockedAgain, d.triesOver = false, false
 		_ = os.WriteFile(filepath.Join(d.opts.TokenDir, signedInName), []byte(d.cfg.User+"\n"+d.cfg.Host), 0o600)
+		d.forgetRefusal()
+		if _, once := tunnel.IsOnce(secret); !once {
+			_ = os.Remove(filepath.Join(d.opts.TokenDir, codeRefusedName))
+		}
 		d.logf(slog.LevelInfo, "Tunnel ready after %.1f s", elapsed(tun.StartedAt(), tun.ReadyAt()))
 		d.set(Connected, messages.Connected)
 		// What went directly while the VPN was away goes through it now.
@@ -2259,7 +2509,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			return
 		}
 		if tun.StoppedByUs() {
-			d.afterStop()
+			d.afterStop(true)
 			continue // a RequestConnect in the meantime takes effect via hasDemand()
 		}
 		v, classified := tun.Classification()
@@ -2267,7 +2517,8 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			d.logf(slog.LevelWarn, "Tunnel dropped (exit code %s)", returnCode(tun))
 		}
 		message := messages.ConnectionLost
-		if classified {
+		if classified && v.Message != messages.ConnectFailed.Text {
+			// Not "could not connect" for a tunnel that was up (Session terminated by server).
 			message = messages.ByText(v.Message)
 		}
 		d.lastError = &lastError{message.Text, d.wall()}
@@ -2305,12 +2556,15 @@ func returnCode(tun Tunnel) string {
 	return "None"
 }
 
-func (d *Daemon) afterStop() {
+// afterStop: connected says whether the tunnel got ready. One that never did was no connection.
+func (d *Daemon) afterStop(connected bool) {
 	if d.pausedByCisco {
 		d.pausedByCisco = false
 		d.set(Blocked, messages.Blocked)
-	} else {
+	} else if connected {
 		d.set(Idle, messages.Disconnected)
+	} else {
+		d.set(Idle, messages.NotConnected)
 	}
 }
 
@@ -2335,6 +2589,18 @@ func (d *Daemon) realOTPWait(now float64) float64 {
 func (d *Daemon) backoff(ctx context.Context) bool {
 	delays := d.cfg.Backoff
 	delay := delays[min(d.failures, len(delays)-1)] * (0.8 + 0.4*rand.Float64())
+	if d.failures >= len(delays) {
+		// One click has had its tries: only use goes on signing in.
+		if d.explicit {
+			d.triesOver = true
+		}
+		d.explicit = false
+		if !d.hasDemand() {
+			// Nothing else wants it: no wait in "tries again" for a try that does not come.
+			d.failures++
+			return false
+		}
+	}
 	d.failures++
 	d.logf(slog.LevelInfo, "Retrying in %.1f s", delay)
 	d.sleep(ctx, delay)
@@ -2416,6 +2682,17 @@ func (d *Daemon) ticker() {
 		if jump > 30 {
 			d.logf(slog.LevelInfo, "Resume detected (clock jumped by %.0f s)", jump)
 			d.offlineRun = 0
+			// On macOS and Linux the demand window does not count the sleep: use from before it
+			// would sign in again with nobody asking. Use since the wake still counts.
+			if d.activityWall <= wall-jump {
+				d.demandUntil = 0
+			}
+			// A Connect from before the sleep that never got through (a Duo push not approved,
+			// no network) is over too, and a code typed then is stale.
+			if d.explicitWall <= wall-jump {
+				d.explicit = false
+				d.onceCode = ""
+			}
 			if tun := d.tun; tun != nil {
 				// Stop cleanly instead of SIGUSR2: the state machine then goes through
 				// disconnecting -> idle and reconnects if there is demand.

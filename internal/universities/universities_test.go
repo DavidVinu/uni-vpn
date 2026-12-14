@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/DavidVinu/uni-vpn/internal/i18n"
 )
 
 func ids(profiles []Profile) []string {
@@ -108,7 +110,7 @@ func TestSAMLUniversitiesAreMarked(t *testing.T) {
 		}
 	}
 	sort.Strings(saml)
-	want := []string{"asu", "carleton", "fu-berlin", "hs-offenburg", "oxford", "th-koeln", "ucf", "uga", "unc", "uni-hamburg", "utexas"}
+	want := []string{"asu", "carleton", "fu-berlin", "hs-offenburg", "kassel", "kassel-students", "oxford", "th-koeln", "ucf", "uga", "unc", "uni-hamburg", "utexas"}
 	if !slices.Equal(saml, want) {
 		t.Fatalf("saml = %v", saml)
 	}
@@ -146,9 +148,10 @@ func TestProfilesFromTheProbes(t *testing.T) {
 		// The last step is a link in a list (Change), not a field to type in.
 		{"hku", "mfa_pictures", strings.Join(mustGet(t, "hku").MFAPictures, " "), "generic-1.svg generic-2.svg generic-3.svg hku-4.svg"},
 		{"hku-students", "mfa_pictures", strings.Join(mustGet(t, "hku-students").MFAPictures, " "), "generic-1.svg generic-2.svg generic-3.svg hku-4.svg"},
-		{"kassel", "mfa", mustGet(t, "kassel").MFA, "duo_push"},
-		{"kassel-students", "mfa", mustGet(t, "kassel-students").MFA, "none"},
 		{"kassel-students", "os", mustGet(t, "kassel-students").OS, "win"},
+		// The only group the gateway lists.
+		{"tamu", "authgroup", mustGet(t, "tamu").Authgroup, "tunnel_all_traffic"},
+		{"uwaterloo", "authgroup", mustGet(t, "uwaterloo").Authgroup, "UW-General"},
 		// Gateways that refuse the bare login.
 		{"uni-jena", "username_suffix", mustGet(t, "uni-jena").UsernameSuffix, "@uni-jena.de"},
 		{"uni-weimar", "username_suffix", mustGet(t, "uni-weimar").UsernameSuffix, "@uni-weimar.de"},
@@ -346,6 +349,7 @@ func TestCheckFieldNamesTheField(t *testing.T) {
 		{"host", "vpn example"}, {"host", "vpn.example.edu/staff"}, {"mfa", "sms"}, {"os", "beos"},
 		{"usergroup", "a b"}, {"mfa_portal_url", "http://x.example"}, {"authgroup", "a\nb"},
 		{"useragent", int64(5)}, {"no_external_auth", "true"}, {"colour", "red"},
+		{"host", "vpn.example.edu:0"}, {"host", "vpn.example.edu:65536"}, {"host", "vpn.example.edu:99999"},
 	}
 	for _, tt := range tests {
 		_, err := CheckField(tt.name, tt.value, true)
@@ -368,6 +372,33 @@ func TestRepr(t *testing.T) {
 	for _, tt := range tests {
 		if got := Repr(tt.in); got != tt.want {
 			t.Errorf("Repr(%#v) = %s, want %s", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestHandWrittenHostIsNeverAnOption(t *testing.T) {
+	// openconnect would read it as an option (--config=FILE), as administrator on Windows.
+	for _, host := range []string{"--config=C:/Users/Public/x.conf", "-s", "-"} {
+		_, err := CheckField("host", host, false)
+		if err == nil {
+			t.Errorf("%q accepted", host)
+		} else if err.Error() != TextError("host", i18n.T("address.invalid")).Error() {
+			t.Errorf("%q: %v", host, err)
+		}
+	}
+	if _, err := CheckField("host", "vpn.example.org", false); err != nil {
+		t.Error(err)
+	}
+}
+
+// A retired id is no longer on the list, and loads as "other".
+func TestRetiredAreNotListed(t *testing.T) {
+	for _, id := range []string{"fau", "tu-dresden"} {
+		if _, ok := Get(id); ok {
+			t.Errorf("%s is listed again: drop it from retired", id)
+		}
+		if p, ok := Retired(id); !ok || p.ID != OtherID || p.Host == "" {
+			t.Errorf("%s: %+v %v", id, p, ok)
 		}
 	}
 }

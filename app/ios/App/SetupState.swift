@@ -54,6 +54,8 @@ final class SetupState {
     private(set) var sending = false
     /// When setup was accepted and the first sign-in started; nil while none is awaited.
     var sentAt: Date?
+    /// Finish was tapped while nothing connected: the last page does not say "All set".
+    var notConnected = false
 
     /// For the bindings below; set by prepare.
     @ObservationIgnored private weak var model: AppModel?
@@ -185,6 +187,7 @@ final class SetupState {
 
     func go(_ next: Step) {
         error = nil
+        notConnected = false
         step = next
     }
 
@@ -260,9 +263,10 @@ final class SetupState {
             let totp = status.string("error_kind") == "totp"
             step = totp && needsTotp ? .secondFactor : .signIn
             error = model.strings.message(status.string("message"), status.object("message_t"))
-        } else if state == "idle" && !status.bool("busy") && settled {
+        } else if state == "idle" && !status.bool("busy") && settled && !status.bool("tries_over") {
+            // Not a click: once a click's tries are over the core waits for one.
             self.sentAt = Date()
-            Task { _ = await model.post("/api/connect") }
+            Task { _ = await model.post("/api/connect", ["auto": true]) }
         }
     }
 

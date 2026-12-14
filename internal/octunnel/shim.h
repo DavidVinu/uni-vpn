@@ -37,6 +37,8 @@ int uni_vpn_setup_tun(struct openconnect_info *vpninfo, intptr_t tun);
 /* Tests on Linux: a trust store that accepts (1) or refuses (2) every server. */
 void uni_vpn_test_trust(struct uni_vpn *u, int accept);
 const char *uni_vpn_last_trust_host(void);
+/* 1 when built to call uni_vpn_set_login, which the library must have then. */
+int uni_vpn_sets_login(void);
 
 /* Defined on iOS (trust_ios.c): 0 when the phone's trust store accepts the server's chain;
  * uni_vpn_trust_add adds a DER certificate it may use to link that chain to a root. */

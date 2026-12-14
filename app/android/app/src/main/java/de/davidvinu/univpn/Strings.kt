@@ -65,6 +65,16 @@ class Strings(private val locales: JSONObject?, setting: String, systemLocales: 
     fun message(text: String?, translated: JSONObject?): String =
         translated?.takeIf { it.has("key") }?.let { t(it) } ?: text.orEmpty()
 
+    /**
+     * The core keeps the last error's English text (status last_error): the catalog's msg key
+     * with that text gives it in the user's language, like the page's lastError().
+     */
+    fun fromEnglish(text: String): String {
+        val en = catalogs?.optJSONObject("en") ?: return text
+        val key = en.keys().asSequence().firstOrNull { it.startsWith("msg.") && en.optString(it) == text } ?: return text
+        return t(key)
+    }
+
     companion object {
         private val PLACEHOLDER = Regex("""\{(\w+)\}""")
     }

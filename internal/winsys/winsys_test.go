@@ -1,6 +1,7 @@
 package winsys
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -104,5 +105,65 @@ func TestUserPathComparison(t *testing.T) {
 func TestTaskRunsAtNormalPriority(t *testing.T) {
 	if text := RenderTaskBinary("", `C:\x\uni-vpn-core.exe`, "u", `C:\w`); !strings.Contains(text, "<Priority>4</Priority>") {
 		t.Fatal(text)
+	}
+}
+
+// VA-1: in the Store package the registry write in its own process can land in the package's
+// private registry without an error. It is checked from outside, and reg.exe writes it then.
+func TestProxyWriteCheckedFromOutside(t *testing.T) {
+	const url = "http://127.0.0.1:1081/proxy.pac?v=7"
+	var real, private string
+	inProcess := func(virtualized bool) func(string) error {
+		return func(u string) error {
+			if virtualized {
+				private = u
+			} else {
+				real = u
+			}
+			return nil
+		}
+	}
+	readOutside := func() (string, error) { return real, nil }
+	outside := func(u string) error { real = u; return nil }
+	if how, err := proxyWriteChecked(url, inProcess(false), readOutside, outside); how != "in-process" || err != nil || real != url {
+		t.Fatal(how, err, real)
+	}
+	real = ""
+	if how, err := proxyWriteChecked(url, inProcess(true), readOutside, outside); how != "reg.exe" || err != nil || real != url || private != url {
+		t.Fatal(how, err, real)
+	}
+	// Removing too.
+	if how, err := proxyWriteChecked("", inProcess(true), readOutside, outside); how != "reg.exe" || err != nil || real != "" {
+		t.Fatal(how, err, real)
+	}
+	// reg.exe cannot run (S mode): the write stands.
+	real = ""
+	cannot := func() (string, error) { return "", errors.New("blocked") }
+	if how, err := proxyWriteChecked(url, inProcess(false), cannot, outside); how != "in-process" || err != nil {
+		t.Fatal(how, err)
+	}
+	// Both fail: an error.
+	real = ""
+	refused := func(string) error { return errors.New("refused") }
+	if _, err := proxyWriteChecked(url, inProcess(true), readOutside, refused); err == nil {
+		t.Fatal("no error")
+	}
+	if _, err := proxyWriteChecked(url, refused, readOutside, refused); err == nil {
+		t.Fatal("no error")
+	}
+}
+
+func TestRegValue(t *testing.T) {
+	out := "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\r\n" +
+		"    ProxyEnable    REG_DWORD    0x0\r\n    AutoConfigURL    REG_SZ    http://127.0.0.1:1081/proxy.pac?v=7\r\n" +
+		"    ProxyOverride    REG_SZ    \r\n\r\n"
+	if got := regValue(out, "AutoConfigURL"); got != "http://127.0.0.1:1081/proxy.pac?v=7" {
+		t.Fatalf("%q", got)
+	}
+	if got := regValue(out, "ProxyOverride"); got != "" {
+		t.Fatalf("%q", got)
+	}
+	if got := regValue(out, "ProxyServer"); got != "" {
+		t.Fatalf("%q", got)
 	}
 }

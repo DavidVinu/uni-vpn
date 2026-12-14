@@ -13,8 +13,11 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/DavidVinu/uni-vpn/internal/coremain"
 	"github.com/DavidVinu/uni-vpn/internal/credentials"
@@ -23,6 +26,7 @@ import (
 	"github.com/DavidVinu/uni-vpn/internal/guard"
 	"github.com/DavidVinu/uni-vpn/internal/platform"
 	"github.com/DavidVinu/uni-vpn/internal/service"
+	"github.com/DavidVinu/uni-vpn/internal/updater"
 	"github.com/DavidVinu/uni-vpn/internal/wintunnel"
 )
 
@@ -53,6 +57,9 @@ func run(argv []string) int {
 		a := args[i]
 		switch {
 		case a == "--version":
+			if slices.Contains(args, "--selftest") {
+				selftest(configPath)
+			}
 			fmt.Println(versionLine())
 			return 0
 		case a == "-h" || a == "--help":
@@ -115,9 +122,24 @@ func cmdDaemon(configArg string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
+	u := updater.New(daemon.Commit)
+	ran := make(chan struct{})
+	defer close(ran)
+	var ready atomic.Bool
 	err := coremain.Run(ctx, coremain.Options{ConfigArg: configArg, APIToken: apiToken,
+		Trial: func() (string, bool) { return trial(u, time.Now(), crashFile()) },
+		Started: func() {
+			ready.Store(true)
+			u.TrialReady(time.Now())
+			select {
+			case <-time.After(updater.TrialSettle):
+				u.EndTrial()
+				stopRecordingCrashes()
+			case <-ran:
+			}
+		},
 		Extend: func(log *slog.Logger, o *daemon.Options) {
-			u := coreUpdater()
+			u.RemoveOld() // what the last update moved aside
 			app := desktop.New(u.Root)
 			if platform.IsMacOS {
 				go app.UseUpdatedApp()
@@ -144,6 +166,9 @@ func cmdDaemon(configArg string) int {
 	var logged *coremain.LoggedError
 	switch {
 	case err == nil:
+		if ready.Load() {
+			u.EndTrial() // stopped after it got ready: the version runs
+		}
 		return 0
 	case errors.Is(err, coremain.ErrRestart):
 		return restart(exe)

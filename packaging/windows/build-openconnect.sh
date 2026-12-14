@@ -21,6 +21,20 @@ tar -xzf "$work/src.tar.gz" -C "$work"
 cd "$work/openconnect-$version"
 # A message-mode pipe as tun handle, for the core's in-process tunnel (internal/libtunnel).
 patch -p1 < "$repo/packaging/windows/openconnect-pipe-tun.patch"
+# What the program's --authgroup and --no-external-auth set, for the in-process tunnel: the
+# same addition as packaging/ios/build-native.sh, exported from the DLL (libopenconnect.map).
+# internal/octunnel/shim.c calls it.
+cat >>library.c <<'EOF'
+
+void uni_vpn_set_login(struct openconnect_info *vpninfo, const char *authgroup, int no_external_auth)
+{
+	free(vpninfo->authgroup);
+	vpninfo->authgroup = authgroup && *authgroup ? strdup(authgroup) : NULL;
+	vpninfo->no_external_auth = no_external_auth;
+}
+EOF
+grep -q '^	openconnect_read_file;$' libopenconnect.map.in
+sed -i 's/^	openconnect_read_file;$/&\n	uni_vpn_set_login;/' libopenconnect.map.in
 # uni-vpn passes its own script; this default is never used.
 mingw64-configure --disable-nls --without-libpskc --without-stoken --without-libproxy \
   --with-vpnc-script=vpnc-script-win.js >/dev/null

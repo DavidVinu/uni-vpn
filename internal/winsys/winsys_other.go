@@ -8,6 +8,7 @@ import (
 )
 
 func ProxyGet() (string, error)                                       { return "", ErrUnsupported }
+func ProxyManualGet() (string, string, error)                         { return "", "", ErrUnsupported }
 func ProxySet(url string) error                                       { return ErrUnsupported }
 func SystemDirs() (system, windowsDir string, err error)              { return "", "", ErrUnsupported }
 func AwakeSeconds() float64                                           { return 0 }

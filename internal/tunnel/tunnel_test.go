@@ -86,7 +86,7 @@ func TestHeidelbergCommandIsUnchanged(t *testing.T) {
 		"/usr/bin/openconnect", "--protocol=anyconnect", "--useragent=AnyConnect Linux_64 5.1.18.314",
 		"--user=ab123", "--passwd-on-stdin", "--non-inter", "--no-dtls", "--force-dpd=30",
 		"--reconnect-timeout=60", "--script-tun", "--script=exec " + wrapper + " 4321",
-		"--cafile=" + filepath.Join(tn.TokenDir, CAFileName), "vpn-ac.uni-heidelberg.de"}
+		"--cafile=" + filepath.Join(tn.TokenDir, CAFileName), "--", "vpn-ac.uni-heidelberg.de"}
 	if got := tn.Command(4321); !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
 	}

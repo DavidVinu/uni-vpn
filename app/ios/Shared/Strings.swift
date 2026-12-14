@@ -113,6 +113,13 @@ final class Strings {
         return text
     }
 
+    /// The core keeps the last error's English text (status last_error): the catalog's msg key
+    /// with that text gives it in the user's language, like the page's lastError().
+    func fromEnglish(_ text: String) -> String {
+        guard let key = catalogs["en"]?.first(where: { $0.key.hasPrefix("msg.") && $0.value == text })?.key else { return text }
+        return t(key)
+    }
+
     /// Another app holds the core's port, so there is no core to ask for its texts: this one
     /// comes with the app (the core's phone.msg.port_in_use, like Android's port_in_use), in the
     /// language chosen in Settings when the core last said ("" for the phone's).

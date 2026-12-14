@@ -232,18 +232,18 @@ input.switch:focus-visible{box-shadow:0 0 0 2px var(--accent)}
       </form>
 
       <div id="step3" hidden class="center">
-        <div class="spinner"></div>
+        <div class="spinner" id="s3-spin"></div>
         <p class="step"></p>
-        <h2 tabindex="-1" data-t="look.connecting"></h2>
+        <h2 tabindex="-1" id="s3-head" data-t="look.connecting"></h2>
         <p class="sub" id="s3-msg" aria-live="polite">&nbsp;</p>
-        <div class="actions"><button class="btn text" type="button" id="s3-back" data-t="app.back"></button><button class="btn text" type="button" id="s3-skip" data-t="setup.finish" hidden></button></div>
+        <div class="actions"><button class="btn text" type="button" id="s3-back" data-t="app.back"></button><button class="btn text" type="button" id="s3-skip" data-t="setup.finish" hidden></button><button class="btn primary" type="button" id="s3-again" data-t="main.try_again" hidden></button></div>
         <button class="btn text" type="button" id="s3-fix" data-t="main.repair" hidden></button>
         <a class="btn text" id="s3-download" href="https://vpn.davidvinu.de/" target="_blank" rel="noopener" data-t="main.download" hidden></a>
       </div>
 
       <div id="step4" hidden class="center">
-        <div class="badge ok"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
-        <h2 tabindex="-1" data-t="setup.all_set"></h2>
+        <div class="badge ok" id="s4-badge"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+        <h2 tabindex="-1" id="s4-head" data-t="setup.all_set"></h2>
         <p class="sub" id="s4-msg"></p>
         <div class="actions" style="justify-content:center"><button class="btn primary" type="button" id="s4-done" data-t="app.done"></button></div>
       </div>
@@ -336,7 +336,7 @@ const $ = (id) => document.getElementById(id);
 const H = {"X-Uni-VPN": "1", "Content-Type": "application/json"};
 let S = null, view = null, setupDone = false, submitting = false, setupSent = false, domainsShown = false, connectRequested = 0,
   codeTimer = null, refreshing = false, autoUpdateSaving = false, changing = false, languageSaving = false,
-  switched = false, domainsBase = "", removeError = null, removeSeen = false, changeWebsites = "", pageCore;
+  switched = false, domainsBase = "", removeError = null, removeSeen = false, changeWebsites = "", changeFromMain = false, pageCore;
 // Inside the Uni VPN app window (not a browser tab): no page title, no browser context menu.
 if (new URLSearchParams(location.search).has("app")) {
   document.body.classList.add("app");
@@ -471,7 +471,8 @@ function render() {
   $("state").textContent = S.state in LOOK ? t("look." + S.state) : S.state;
   // Normal states speak for themselves; only show the service's text when it explains something.
   const quiet = QUIET.includes(S.message_id);
-  const hint = {idle: t("main.hint.idle"), connected: t("main.hint.connected")}[S.state];
+  // Once a click's tries are over, why they failed.
+  const hint = {idle: S.tries_over ? lastError() : t("main.hint.idle"), connected: t("main.hint.connected")}[S.state];
   $("msg").textContent = quiet ? hint || "\u00a0" : tr(S.message, S.message_t);
   // Role model Tailscale: the problem in one sentence, the fix on the button below it.
   const repairing = S.message_id === "repairing";
@@ -1112,6 +1113,7 @@ async function submitSetup() {
   submitting = setupSent = true;
   clearInterval(codeTimer);
   step("step3");
+  triesOver(false);
   $("s3-msg").textContent = t("setup.waiting");
   $("s3-skip").hidden = $("s3-fix").hidden = $("s3-download").hidden = true;
   let r;
@@ -1155,14 +1157,18 @@ function setupProgress() {
     err(totp ? "s2-err" : "s1-err", tr(S.message, S.message_t));
     return;
   }
-  if (S.state === "idle" && !S.busy && settled) {
-    // Nothing is trying any more (the service restarted, for example): try again.
+  if (S.state === "idle" && !S.busy && settled && !S.tries_over) {
+    // Nothing is trying any more (the service restarted, for example): try again. Not a
+    // click: once a click's tries are over the core waits for one.
     connectRequested = Date.now();
-    post("/api/connect").catch(() => {});
+    post("/api/connect", {auto: true}).catch(() => {});
   }
-  const stuck = ["offline", "blocked", "error"].includes(S.state);
+  // A click's tries are over and nothing tries any more: why, and the click to try again.
+  const over = S.state === "idle" && !!S.tries_over && settled;
+  const stuck = ["offline", "blocked", "error"].includes(S.state) || over;
   const waiting = S.message_id === "waiting_for_code";
-  $("s3-msg").textContent = stuck || waiting ? tr(S.message, S.message_t) : t("setup.waiting");
+  triesOver(over);
+  $("s3-msg").textContent = over ? lastError() : stuck || waiting ? tr(S.message, S.message_t) : t("setup.waiting");
   $("s3-skip").hidden = !stuck;
   // "Click Repair": the button is here too, not only on the main screen.
   $("s3-fix").hidden = !stuck || fixAction() !== "repair";
@@ -1170,16 +1176,46 @@ function setupProgress() {
   $("s3-download").hidden = !stuck || S.message_id !== "reinstall_needed";
 }
 
+// Step 3 once the tries are over: not connected, no spinner, a Try again button.
+function triesOver(over) {
+  const key = over ? "look.idle" : "look.connecting";
+  if ($("s3-head").dataset.t !== key) { $("s3-head").dataset.t = key; $("s3-head").textContent = t(key); }
+  $("s3-spin").hidden = over;
+  $("s3-again").hidden = !over;
+}
+// The reason the last try failed. The core keeps its English text: the catalog key with that
+// text gives it in the user's language.
+function lastError() {
+  const text = S.last_error && S.last_error.message;
+  if (!text) return tr(S.message, S.message_t);
+  const en = L.catalogs.en || {};
+  const key = Object.keys(en).find((k) => k.startsWith("msg.") && en[k] === text);
+  return key ? t(key) : text;
+}
+$("s3-again").onclick = async () => {
+  connectRequested = Date.now();
+  triesOver(false);
+  $("s3-msg").textContent = t("setup.waiting");
+  try { await post("/api/connect"); } catch (e) { /* the banner says it */ }
+  refresh();
+};
 for (const b of document.querySelectorAll("[data-back]")) b.onclick = () => { if (!submitting) { setupDone = false; step(b.dataset.back); } };
 $("s3-back").onclick = () => { if (!submitting) { setupDone = false; step(needsTotp() ? autoOK() ? "step2a" : "step2" : "step1"); } };
 // Without default domains nothing goes through the university yet: say where to add them.
 // "signout": Chrome on this desktop (Xfce, LXQt) reads the rule from the next login (setup),
 // also the websites added later.
+// Finish while nothing connected (the tries are over): not "All set".
 function finish() {
   const signout = params.get("signout") === "1";
-  const key = (S.domains || []).length ? signout ? "setup.all_set_signout" : "setup.all_set_sub"
-    : signout ? "setup.all_set_no_domains_signout" : "setup.all_set_no_domains";
+  const connected = S.state === "connected";
+  const key = !(S.domains || []).length ? signout ? "setup.all_set_no_domains_signout" : "setup.all_set_no_domains"
+    : connected ? signout ? "setup.all_set_signout" : "setup.all_set_sub"
+    : signout ? "setup.not_connected_signout" : "setup.not_connected_sub";
   $("s4-msg").textContent = t(key);
+  const head = connected ? "setup.all_set" : "look.idle";
+  $("s4-head").dataset.t = head;
+  $("s4-head").textContent = t(head);
+  $("s4-badge").hidden = !connected;
   step("step4");
 }
 $("s3-skip").onclick = () => { if (setupDone) { if (changing) endChange(); else finish(); } };
@@ -1199,7 +1235,7 @@ $("fix").onclick = async () => {
     refresh();
     return;
   }
-  if (S.action === "totp") { startChange("step2"); return; }
+  if (S.action === "totp") { startChange("step2", true); return; }
   openSettings();  // without an earlier "Saved" or websites note
   const d = $("d-pw");
   d.open = true;
@@ -1268,12 +1304,14 @@ window.addEventListener("hashchange", () => {
 
 // Account rows: the assistant again, prefilled, back to Settings when done. Role model: macOS
 // System Settings (a row opens its page, the back arrow returns without saving).
-async function startChange(first) {
+// fromMain: started by the main screen's button, which it goes back to.
+async function startChange(first, fromMain) {
   // Without the list the university would look "Not listed": the row waits for the core (the
   // banner says it is away).
   await loadUniversities();
   if (!UNIS) return false;
   changing = true;
+  changeFromMain = !!fromMain;
   $("s-use-other").hidden = true;  // first setup only; refresh() would hide it a poll later
   changeWebsites = (S.domains || []).join("\n");
   setupDone = setupSent = false;
@@ -1317,6 +1355,7 @@ function endChange() {
   clearInterval(codeTimer);
   $("s-pw").value = $("s-totp").value = "";
   $("cancel-change").hidden = true;
+  if (changeFromMain) { show("main"); render(); return; }
   openSettings();
   // Another university's websites: browsers that read the rule only at start (macOS with the
   // older core) need a restart, as after an edit of the list.

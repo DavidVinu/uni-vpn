@@ -17,9 +17,12 @@ type Options struct {
 	SecondPassword                                  string // "push" for duo_push, "" otherwise
 	TOTPSecret                                      string // "base32:..." for totp_field, "" otherwise
 	// NoExternalAuth offers no web sign-in, like the program's --no-external-auth. Only the
-	// iPhone's library can be told (build-native.sh adds the call), as can AuthGroup's going
-	// into the first request; elsewhere the login forms pick the group.
-	NoExternalAuth   bool
+	// libraries built for iOS and Windows can be told (build-native.sh and build-openconnect.sh
+	// add the call), as can AuthGroup's going into the first request; elsewhere the login
+	// forms pick the group.
+	NoExternalAuth bool
+	// CAFile holds certificates the library trusts besides the system's, like --cafile.
+	CAFile           string
 	ReconnectTimeout int          // 60
 	Line             func(string) // every progress and form line, like openconnect's stderr
 	// Cancel, when closed, aborts a login in progress, like SIGTERM to the program.

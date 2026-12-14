@@ -2,6 +2,8 @@ package sockowner
 
 import (
 	"encoding/binary"
+	"errors"
+	"net"
 	"net/netip"
 	"testing"
 )
@@ -244,6 +246,7 @@ func TestParseTCPTable(t *testing.T) {
 func TestOtherSession(t *testing.T) {
 	// Windows: uni-vpn is process 100 in session 1.
 	sessions := map[uint32]uint32{100: 1, 200: 1, 300: 2, 400: 0}
+	sidOf := func(uint32) (string, error) { return "S-1-5-18", nil }
 	for _, c := range []struct {
 		name  string
 		self  uint32
@@ -258,9 +261,81 @@ func TestOtherSession(t *testing.T) {
 		{"the client's program ended", 100, 500, false, true},
 		{"uni-vpn outside a session", 400, 300, false, true},
 	} {
-		other, err := otherSession(sessions, c.self, c.owner)
+		other, err := otherSession(sessions, c.self, c.owner, sidOf, "S-1-5-21-1-2-3-1001")
 		if other != c.other || (err != nil) != c.fails {
 			t.Error(c.name, other, err)
 		}
+	}
+}
+
+// SE-1: another account's program in session 0 (a scheduled task that runs whether its user
+// is signed in or not, an OpenSSH session) is another account, not a service.
+func TestSessionZeroGoesByAccount(t *testing.T) {
+	const self, client = 100, 200
+	const ours, theirs = "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1002"
+	sessions := map[uint32]uint32{self: 1, client: 0}
+	for _, c := range []struct {
+		name  string
+		sid   string
+		err   error
+		other bool
+		want  error
+	}{
+		{"another account", theirs, nil, true, nil},
+		{"this account", ours, nil, false, nil},
+		{"LocalSystem", "S-1-5-18", nil, false, ErrServiceClient},
+		{"LocalService", "S-1-5-19", nil, false, ErrServiceClient},
+		{"NetworkService", "S-1-5-20", nil, false, ErrServiceClient},
+		{"Entra ID account", "S-1-12-1-11-22-33-44", nil, true, nil},
+		{"virtual service account", "S-1-5-80-1-2-3-4-5", nil, false, ErrServiceClient},
+		{"IIS app pool", "S-1-5-82-1-2-3-4-5", nil, false, ErrServiceClient},
+		{"account not named", "", errors.New("access denied"), false, ErrServiceClient},
+		{"empty answer", "", nil, false, ErrServiceClient},
+	} {
+		sidOf := func(pid uint32) (string, error) {
+			if pid != client {
+				t.Fatal(pid)
+			}
+			return c.sid, c.err
+		}
+		other, err := otherSession(sessions, self, client, sidOf, ours)
+		if other != c.other || err != c.want {
+			t.Error(c.name, other, err)
+		}
+	}
+	// This account's own SID unknown: nobody counts as it.
+	if other, err := otherSession(sessions, self, client, func(uint32) (string, error) { return "", nil }, ""); other || err != ErrServiceClient {
+		t.Error(other, err)
+	}
+}
+
+// A listener in session 0 that is not this account's (ErrServiceClient) is not its uni-vpn.
+func TestServiceListenerIsAnotherAccounts(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	service := func(net.Conn) (bool, bool, error) { return false, true, ErrServiceClient }
+	if !accepting(port, service) {
+		t.Error("a service's listener counts as this account's")
+	}
+	ours := func(net.Conn) (bool, bool, error) { return false, true, nil }
+	if accepting(port, ours) {
+		t.Error("this account's listener counts as another's")
+	}
+	failing := func(net.Conn) (bool, bool, error) { return false, false, errors.New("no table") }
+	if accepting(port, failing) {
+		t.Error("a failing lookup counts as another account")
 	}
 }

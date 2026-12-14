@@ -29,6 +29,7 @@ import (
 	"github.com/DavidVinu/uni-vpn/internal/i18n"
 	"github.com/DavidVinu/uni-vpn/internal/messages"
 	"github.com/DavidVinu/uni-vpn/internal/pac"
+	"github.com/DavidVinu/uni-vpn/internal/platform"
 	"github.com/DavidVinu/uni-vpn/internal/pyjson"
 	"github.com/DavidVinu/uni-vpn/internal/sysproxy"
 	"github.com/DavidVinu/uni-vpn/internal/tunnel"
@@ -822,6 +823,107 @@ func TestNewPasswordDuringTheKeyringReadIsUsed(t *testing.T) {
 	}
 }
 
+// TD-2: a refused password is not sent again by the next core (login, update, Repair) until a
+// new one is stored or the student tries again.
+func TestARefusedPasswordStaysRefusedAfterARestart(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "auth_fail")
+	d := h.start(nil)
+	readEOF(t, h.client(), 10*time.Second)
+	waitState(t, d, AuthFailed)
+	n := len(h.pwLines())
+	restart := func() *Daemon {
+		d.Stop()
+		<-h.done
+		h.d = nil
+		return h.start(nil)
+	}
+	d = restart()
+	readEOF(t, h.client(), 10*time.Second)
+	waitState(t, d, AuthFailed)
+	if got := len(h.pwLines()); got != n {
+		t.Fatalf("the next core sent the refused password again: %d -> %d", n, got)
+	}
+	// Try again: one sign-in.
+	d.RequestConnect()
+	if !waitFor(5*time.Second, func() bool { return len(h.pwLines()) == n+1 }) {
+		t.Fatal("try again did not sign in", h.pwLines())
+	}
+	waitState(t, d, AuthFailed)
+	// A new password: the next core uses it.
+	h.mu.Lock()
+	h.password = []byte("second")
+	h.mu.Unlock()
+	t.Setenv("FAKE_MODE", "ok")
+	if err := d.SetPassword("second"); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, d, Connected)
+	d.RequestDisconnect()
+	waitState(t, d, Idle)
+	d = restart()
+	if s, _ := d.snapshot(); s != Idle {
+		t.Fatal("a new core with a good password starts in", s)
+	}
+}
+
+// UA-1: openconnect exits 1 after the password was accepted (the gateway ends the session, or
+// a failure no marker knows): the next core still signs in, the password is not filed as refused.
+func TestAFailureAfterTheLoginIsNotKeptAsRefused(t *testing.T) {
+	for _, c := range []struct {
+		mode  string
+		state State
+	}{{"server_terminated", Error}, {"unknown_exit1", AuthFailed}} {
+		t.Run(c.mode, func(t *testing.T) {
+			h := newHarness(t)
+			t.Setenv("FAKE_MODE", c.mode)
+			d := h.start(nil)
+			d.RequestConnect()
+			waitState(t, d, c.state)
+			if _, err := os.Stat(filepath.Join(h.tokenDir, credentials.RefusedName)); err == nil {
+				t.Fatal("filed as a refused password")
+			}
+			n := len(h.pwLines())
+			t.Setenv("FAKE_MODE", "ok")
+			d.Stop()
+			<-h.done
+			h.d = nil
+			d = h.start(nil)
+			readEOF(t, h.client(), 10*time.Second)
+			if !waitFor(5*time.Second, func() bool { return len(h.pwLines()) > n }) {
+				s, m := d.snapshot()
+				t.Fatalf("the next core did not sign in: %s (%s)", s, m.ID)
+			}
+		})
+	}
+}
+
+// UB-2: a refusal older than the last sign-in (an older version signed in with a new password
+// after it) is not kept.
+func TestARefusalOlderThanASignInIsIgnored(t *testing.T) {
+	for _, signedInLater := range []bool{true, false} {
+		h := newHarness(t)
+		refused := filepath.Join(h.tokenDir, credentials.RefusedName)
+		signedIn := filepath.Join(h.tokenDir, signedInName)
+		os.WriteFile(refused, []byte("u\nvpn.example\n"+messages.PasswordRejected.Text), 0o600)
+		os.WriteFile(signedIn, []byte("u\nvpn.example"), 0o600)
+		now := time.Now()
+		older, newer := refused, signedIn
+		if !signedInLater {
+			older, newer = signedIn, refused
+		}
+		os.Chtimes(older, now.Add(-time.Hour), now.Add(-time.Hour))
+		os.Chtimes(newer, now, now)
+		d := h.start(nil)
+		if s, _ := d.snapshot(); (s == AuthFailed) == signedInLater {
+			t.Errorf("signed in later %v: the core starts in %s", signedInLater, s)
+		}
+		d.Stop()
+		<-h.done
+		h.d = nil
+	}
+}
+
 func pidOf(tun Tunnel) int {
 	if t, ok := tun.(*tunnel.Tunnel); ok {
 		return t.Pid()
@@ -988,6 +1090,59 @@ func TestKeyringLocked(t *testing.T) {
 	waitState(t, d, Keyring)
 	if _, m := d.snapshot(); m != messages.KeyringLocked {
 		t.Fatal(m)
+	}
+}
+
+// XE-L1: a store that is locked when saving (the Windows package's key not unsealed) says so in
+// the user's language.
+func TestKeyringLockedWhenSaving(t *testing.T) {
+	h := newHarness(t)
+	d := h.start(func(o *Options) {
+		o.PasswordSetter = func(string) error { return &credentials.LockedError{Msg: "x"} }
+	})
+	if key, _ := i18n.Of(d.SetPassword("pw")).(pyjson.Object); key == nil || fmt.Sprint(key) != fmt.Sprint(i18n.T("msg.keyring_locked").JSON()) {
+		t.Fatal(key)
+	}
+}
+
+// TD-4: a keyring unlocked after the wait ran out: the next page load reads it once more,
+// instead of every page failing until Try again.
+func TestKeyringUnlockedLateIsReadAtTheNextPageLoad(t *testing.T) {
+	h := newHarness(t)
+	h.mu.Lock()
+	h.passwordErr = &credentials.LockedError{Msg: "x"}
+	h.mu.Unlock()
+	var reads atomic.Int64
+	d := h.start(func(o *Options) {
+		o.PasswordGetter = func(context.Context) ([]byte, error) {
+			reads.Add(1)
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.password, h.passwordErr
+		}
+	})
+	readEOF(t, h.client(), 5*time.Second)
+	waitState(t, d, Keyring)
+	h.mu.Lock()
+	h.passwordErr = nil // unlocked now
+	h.mu.Unlock()
+	echo(t, h.client(), "x")
+	waitState(t, d, Connected)
+	// Locked twice in a row: it waits for Try again, not one prompt per page load.
+	d.RequestDisconnect()
+	waitState(t, d, Idle)
+	h.mu.Lock()
+	h.passwordErr = &credentials.LockedError{Msg: "x"}
+	h.mu.Unlock()
+	readEOF(t, h.client(), 5*time.Second)
+	waitState(t, d, Keyring)
+	readEOF(t, h.client(), 5*time.Second)
+	waitState(t, d, Keyring)
+	n := reads.Load()
+	readEOF(t, h.client(), 5*time.Second)
+	time.Sleep(300 * time.Millisecond)
+	if got := reads.Load(); got != n {
+		t.Fatalf("the keyring was asked %d more times", got-n)
 	}
 }
 
@@ -1182,7 +1337,7 @@ func TestOfflineAPageLoadLooksForTheNetworkAgain(t *testing.T) {
 // there the listed websites open directly instead of failing while the gateway is away.
 func TestListedWebsitesGoDirectlyWhileTheGatewayCannotBeReached(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.RetryInterval = 30
+	h.cfg.RetryInterval, h.cfg.Tick, h.cfg.DemandWindow = 30, 1, 60
 	h.probeResult.Store(false)
 	if err := pac.WriteDomains(h.domainsPath, []string{"uni-halle.de"}); err != nil {
 		t.Fatal(err)
@@ -1197,7 +1352,7 @@ func TestListedWebsitesGoDirectlyWhileTheGatewayCannotBeReached(t *testing.T) {
 		t.Fatal(hosts)
 	}
 	h.probeResult.Store(true)
-	h.wallOffset.Store(120)
+	sleepThenUse(t, h)
 	waitState(t, d, Connected, 3*time.Second)
 	if hosts := d.forwarder.Direct(); slices.Contains(hosts, "uni-halle.de") {
 		t.Fatal(hosts)
@@ -1208,7 +1363,7 @@ func TestListedWebsitesGoDirectlyWhileTheGatewayCannotBeReached(t *testing.T) {
 // otherwise keep its connection and the website's off-campus version.
 func TestWebsitesOpenedDirectlyCloseOnceConnected(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.RetryInterval = 30
+	h.cfg.RetryInterval, h.cfg.Tick, h.cfg.DemandWindow = 30, 1, 60
 	h.probeResult.Store(false)
 	var closed atomic.Int64
 	d := h.start(nil, func(d *Daemon) { d.closeDirect = func() { closed.Add(1) } })
@@ -1218,7 +1373,7 @@ func TestWebsitesOpenedDirectlyCloseOnceConnected(t *testing.T) {
 		t.Fatal(closed.Load())
 	}
 	h.probeResult.Store(true)
-	h.wallOffset.Store(120)
+	sleepThenUse(t, h)
 	waitState(t, d, Connected, 3*time.Second)
 	if !waitFor(2*time.Second, func() bool { return closed.Load() == 1 }) {
 		t.Fatal(closed.Load())
@@ -1314,15 +1469,23 @@ func TestNewNetworkServicesGetTheRule(t *testing.T) {
 	}
 }
 
+// sleepThenUse: the laptop slept for two minutes, and a page load right after the wake asks
+// for the tunnel, before the core notices the sleep (h.cfg.Tick 1, a long demand window). A Connect from before the
+// sleep no longer counts after it.
+func sleepThenUse(t *testing.T, h *harness) {
+	h.wallOffset.Store(120)
+	readEOF(t, h.client(), 3*time.Second)
+}
+
 func TestOfflineResumeLooksForTheNetworkAgain(t *testing.T) {
 	h := newHarness(t)
-	h.cfg.RetryInterval = 30
+	h.cfg.RetryInterval, h.cfg.Tick, h.cfg.DemandWindow = 30, 1, 60
 	h.probeResult.Store(false)
 	d := h.start(nil)
 	d.RequestConnect()
 	waitState(t, d, Offline)
 	h.probeResult.Store(true)
-	h.wallOffset.Store(120) // the laptop slept for two minutes
+	sleepThenUse(t, h)
 	waitState(t, d, Connected, 3*time.Second)
 }
 
@@ -1330,7 +1493,7 @@ func TestResumeDuringABackOffTriesAgainNow(t *testing.T) {
 	// The gateway failed before the laptop slept: after the resume (another network, maybe) the
 	// next attempt is made now, not at the end of the back-off, which the sleep did not shorten.
 	h := newHarness(t)
-	h.cfg.Backoff = []float64{120}
+	h.cfg.Backoff, h.cfg.Tick, h.cfg.DemandWindow = []float64{120}, 1, 60
 	t.Setenv("FAKE_MODE", "gateway_503")
 	d := h.start(nil)
 	d.RequestConnect()
@@ -1338,7 +1501,7 @@ func TestResumeDuringABackOffTriesAgainNow(t *testing.T) {
 		s, m := d.snapshot()
 		t.Fatal(s, m, h.pwLines())
 	}
-	h.wallOffset.Store(120) // the laptop slept for two minutes
+	sleepThenUse(t, h)
 	if !waitFor(4*time.Second, func() bool { return len(h.pwLines()) >= 2 }) {
 		s, m := d.snapshot()
 		t.Fatal(s, m, h.pwLines())
@@ -1612,6 +1775,23 @@ func TestRepairRunsTheInstallerAndReportsAFailure(t *testing.T) {
 	if _, m := d.snapshot(); m != messages.RepairFailed || statusValue(t, d, "repairing") != false ||
 		statusValue(t, d, "action") != "repair" {
 		t.Fatal(m)
+	}
+}
+
+func TestPackageOffersNoRepair(t *testing.T) {
+	platform.Packaged = true
+	t.Cleanup(func() { platform.Packaged = false })
+	d := newHarness(t).start(nil)
+	// Nor a text that says to click it: there a start fails only for want of a free local port.
+	for _, m := range []messages.Message{messages.StartFailed, messages.ProgramMissing} {
+		d.forceSet(Error, m)
+		if statusValue(t, d, "message_id") != "port_in_use" || statusValue(t, d, "action") != nil {
+			t.Fatal(m.ID, statusValue(t, d, "message_id"), statusValue(t, d, "action"))
+		}
+	}
+	d.forceSet(Error, messages.PasswordMissing)
+	if statusValue(t, d, "action") != "password" {
+		t.Fatal(statusValue(t, d, "action"))
 	}
 }
 
@@ -1914,7 +2094,7 @@ func TestStatusKeys(t *testing.T) {
 }
 
 // The keys and their order are those of daemon.py's status(), then the Go core's own (sync, enroll,
-// usergroup, authgroup, instance); values Python would write the same.
+// usergroup, authgroup, instance, tries_over); values Python would write the same.
 func TestStatusKeyOrderLikePython(t *testing.T) {
 	h := newHarness(t)
 	d := h.start(nil)
@@ -1927,7 +2107,7 @@ func TestStatusKeyOrderLikePython(t *testing.T) {
 		"message_id", "message_t", "action", "since", "host", "user", "university", "university_name", "mfa", "mfa_portal_url",
 		"mfa_steps", "socks_port", "http_port", "idle_minutes", "active_connections", "bytes_in", "bytes_out",
 		"connects", "last_error", "domains", "pac_url", "pac_refresh", "log_tail", "setup_needed", "repairing",
-		"busy", "error_kind", "platform", "elevated", "sync", "enroll", "usergroup", "authgroup", "instance"}
+		"busy", "error_kind", "platform", "elevated", "sync", "enroll", "usergroup", "authgroup", "instance", "tries_over"}
 	if !slices.Equal(keys, want) {
 		t.Fatal(keys)
 	}
@@ -1953,13 +2133,142 @@ func TestResumeTriggersReconnect(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "Resume detected, reconnecting the tunnel") {
 		t.Fatal(h.logs.String())
 	}
-	// The old tunnel is gone, the browser connection was closed ...
+	// The old tunnel is gone and the browser connection was closed. The use before the sleep
+	// does not sign in again ...
 	readEOF(t, c, 3*time.Second)
-	// ... and since there was still demand, a new tunnel is up.
+	waitState(t, d, Idle)
+	time.Sleep(300 * time.Millisecond)
+	if len(h.pwLines()) != 1 {
+		t.Fatal(h.pwLines())
+	}
+	// ... the browser asking again after the wake does.
+	echo(t, h.client(), "y")
 	waitState(t, d, Connected)
 	if len(h.pwLines()) != 2 {
 		t.Fatal(h.pwLines())
 	}
+}
+
+// RA-1: the demand window left over from before a sleep signs in again on each wake (a Mac's
+// dark wakes every hour), and each sign-in renewed it for the next wake.
+func TestResumeWithoutUseDoesNotSignInAgain(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.DemandWindow, h.cfg.IdleMinutes = 60, 15
+	d := h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	waitState(t, d, Connected)
+	if !waitFor(time.Second, func() bool { return d.forwarder.Active() == 0 }) {
+		t.Fatal("active", d.forwarder.Active())
+	}
+	for i := 1; i <= 3; i++ {
+		h.wallOffset.Add(3600) // an hour asleep
+		if !waitFor(3*time.Second, func() bool { return strings.Count(h.logs.String(), "Resume detected (") == i }) {
+			t.Fatalf("resume %d not seen", i)
+		}
+		waitState(t, d, Idle)
+		time.Sleep(300 * time.Millisecond)
+		if n := len(h.pwLines()); n != 1 {
+			t.Fatalf("resume %d: %d sign-ins", i, n)
+		}
+	}
+}
+
+// A browser that asks right after the wake, before the core notices the sleep, keeps its
+// demand: the tunnel comes back without another request.
+func TestResumeKeepsUseAfterTheWake(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.DemandWindow, h.cfg.IdleMinutes, h.cfg.Tick = 60, 15, 1
+	d := h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	waitState(t, d, Connected)
+	time.Sleep(1500 * time.Millisecond) // a tick after the use
+	h.wallOffset.Add(3600)
+	c = h.client()
+	echo(t, c, "y")
+	c.Close()
+	if !waitFor(3*time.Second, func() bool { return strings.Count(h.logs.String(), "Resume detected (") == 1 }) {
+		t.Fatal("resume not seen")
+	}
+	if !waitFor(5*time.Second, func() bool { return len(h.pwLines()) == 2 }) {
+		t.Fatal(h.pwLines())
+	}
+	waitState(t, d, Connected)
+}
+
+// TD-1: a Connect from before the sleep that never reached a verdict (a Duo push not approved
+// before the lid closed) does not sign in again at each wake.
+func TestResumeDropsAConnectFromBeforeTheSleep(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.MFA = "duo_push"
+	h.cfg.DemandWindow, h.cfg.IdleMinutes, h.cfg.ReadyTimeout = 60, 15, 60
+	t.Setenv("FAKE_MODE", "never_ready")
+	d := h.start(nil)
+	d.RequestConnect()
+	if !waitFor(3*time.Second, func() bool { return len(h.pwLines()) >= 1 }) {
+		t.Fatal("no sign-in", h.pwLines())
+	}
+	for i := 1; i <= 3; i++ {
+		h.wallOffset.Add(3600) // an hour asleep
+		if !waitFor(3*time.Second, func() bool { return strings.Count(h.logs.String(), "Resume detected (") == i }) {
+			t.Fatalf("resume %d not seen", i)
+		}
+		time.Sleep(1500 * time.Millisecond)
+		if n := len(h.pwLines()); n != 1 {
+			t.Fatalf("wake %d: %d sign-ins, state %s", i, n, d.StateName())
+		}
+	}
+	// A click after the wake still counts.
+	d.RequestConnect()
+	if !waitFor(3*time.Second, func() bool { return len(h.pwLines()) == 2 }) {
+		t.Fatal("a click after the wake did not sign in", h.pwLines())
+	}
+}
+
+// TD-1: Connect clicked while offline, then the lid closed: the wake in the next place does
+// not sign in for it.
+func TestResumeDropsAConnectWhileOffline(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.MFA = "duo_push"
+	h.cfg.DemandWindow, h.cfg.IdleMinutes, h.cfg.RetryInterval, h.cfg.ReadyTimeout = 60, 15, 30, 60
+	t.Setenv("FAKE_MODE", "never_ready")
+	h.probeResult.Store(false)
+	d := h.start(nil)
+	d.RequestConnect()
+	waitState(t, d, Offline)
+	h.probeResult.Store(true)
+	h.wallOffset.Add(3600)
+	if !waitFor(3*time.Second, func() bool { return strings.Contains(h.logs.String(), "Resume detected (") }) {
+		t.Fatal("resume not seen")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if n := len(h.pwLines()); n != 0 {
+		t.Fatalf("a wake signed in %d times for a Connect from before the sleep", n)
+	}
+	// UA-L4: the status does not stay "No internet" on the network that is back.
+	waitState(t, d, Idle)
+}
+
+// TD-1: one Connect click whose attempts keep failing without a verdict (the gateway refuses
+// the tunnel after each good sign-in) ends after the last back-off step.
+func TestAConnectClickEndsAfterTheBackoff(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.MFA = "duo_push"
+	// The click's own demand window ends before the last back-off: a fast runner fails the
+	// third time within the harness's 0.3 s and would sign in once more.
+	h.cfg.DemandWindow = 0.05
+	t.Setenv("FAKE_MODE", "cstp_503")
+	d := h.start(nil)
+	d.RequestConnect()
+	time.Sleep(3 * time.Second)
+	if n := len(h.pwLines()); n != len(h.cfg.Backoff)+1 {
+		t.Fatalf("one Connect click led to %d sign-ins, state %s", n, d.StateName())
+	}
+	// UA-L4: the status does not stay "Error" once the tries are over.
+	waitState(t, d, Idle)
 }
 
 // --- Constants shared with the Python core --------------------------------------------
@@ -2081,6 +2390,38 @@ func TestRuleIsOffWhileAnotherAccountHoldsTheStatusPort(t *testing.T) {
 	}
 }
 
+// UB-5: the marker is written before the rule goes off, so a core ended in between still knows
+// at its next start that the rule was withdrawn. Nothing withdrawn: no marker, one written
+// before (setup left the rule off) stays.
+func TestWithdrawMarkerComesFirst(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		h := newHarness(t)
+		h.otherListens.Store(true)
+		marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+		if before {
+			os.WriteFile(marker, nil, 0o600)
+		}
+		blocker, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(h.cfg.HTTPPort))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var first, withdrew atomic.Bool
+		h.start(func(o *Options) {
+			o.ProxyWithdraw = func(int) bool {
+				first.Store(exists(marker))
+				withdrew.Store(true)
+				return false
+			}
+		})
+		blocker.Close()
+		if !withdrew.Load() || !first.Load() || exists(marker) != before {
+			t.Fatal(before, withdrew.Load(), first.Load(), exists(marker))
+		}
+		h.teardown()
+		h.d = nil
+	}
+}
+
 // The program on the status port can change while this account's uni-vpn waits for it: when
 // another account's takes it over, the rule goes off then, once.
 func TestRuleGoesOffWhenAnotherAccountTakesOverTheStatusPort(t *testing.T) {
@@ -2143,6 +2484,25 @@ func TestARuleSetupLeftOffGoesBackOnWhileThePortIsOurs(t *testing.T) {
 	}
 	if !waitFor(3*time.Second, func() bool { return h.reinstated.Load() == 1 && !exists(marker) }) {
 		t.Fatal(h.reinstated.Load(), exists(marker))
+	}
+}
+
+// UB-1: a rule Windows did not let on is logged, not reported as on again.
+func TestARefusedRuleIsLogged(t *testing.T) {
+	h := newHarness(t)
+	h.ruleRefused.Store(true)
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return h.reinstated.Load() >= 1 }) {
+		t.Fatal(h.reinstated.Load())
+	}
+	time.Sleep(200 * time.Millisecond)
+	logs := h.logs.String()
+	if strings.Contains(logs, "is on again") || !strings.Contains(logs, "Could not put the rule for the websites on") {
+		t.Fatal(logs)
 	}
 }
 
@@ -2305,5 +2665,173 @@ func TestAnotherAccountsRequestBringsTheRulesLookForward(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if h.covered.Load() != 2 {
 		t.Fatal("looked again", h.covered.Load())
+	}
+}
+
+// The Windows package has no setup: its rule goes on once the status port is free, also when
+// the port was this account's own program's or nothing was withdrawn.
+func TestPackageRuleGoesOnOnceTheStatusPortIsFree(t *testing.T) {
+	platform.Packaged = true
+	t.Cleanup(func() { platform.Packaged = false })
+	h := newHarness(t)
+	blocker, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(h.cfg.HTTPPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := h.start(nil)
+	if d.HTTP() != nil || h.reinstated.Load() != 0 {
+		blocker.Close()
+		t.Fatal(d.HTTP() != nil, h.reinstated.Load())
+	}
+	blocker.Close()
+	if !waitFor(3*time.Second, func() bool { return d.HTTP() != nil && h.reinstated.Load() == 1 }) {
+		t.Fatal(d.HTTP() != nil, h.reinstated.Load())
+	}
+}
+
+// SB-5: a manual proxy on our own ports is none: everything would go in a loop.
+func TestPACIgnoresAManualProxyOnOurOwnPorts(t *testing.T) {
+	h := newHarness(t)
+	up := &pac.Upstream{HTTP: "PROXY 127.0.0.1:" + strconv.Itoa(h.cfg.HTTPPort),
+		HTTPS: "SOCKS5 localhost:" + strconv.Itoa(h.cfg.SocksPort)}
+	d := h.start(func(o *Options) { o.ManualProxy = func() *pac.Upstream { return up } })
+	d.mu.Lock()
+	want, _ := d.ruleLocked(nil)
+	d.mu.Unlock()
+	if p, _ := d.PAC(); p != want {
+		t.Fatal(p)
+	}
+}
+
+// SB-1: in the Windows package a rule withdrawn for another account comes back as such (also
+// beside a manual proxy, which then is not the user's choice), at the late bind and at the next
+// start.
+func TestPackageRuleWithdrawnForAnotherAccountComesBack(t *testing.T) {
+	platform.Packaged = true
+	t.Cleanup(func() { platform.Packaged = false })
+	h := newHarness(t)
+	h.otherListens.Store(true)
+	blocker, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(h.cfg.HTTPPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := h.start(nil)
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if h.withdrawn.Load() != 1 || !exists(marker) {
+		blocker.Close()
+		t.Fatal(h.withdrawn.Load(), exists(marker))
+	}
+	h.otherListens.Store(false)
+	blocker.Close()
+	if !waitFor(3*time.Second, func() bool { return d.HTTP() != nil && h.reinstated.Load() == 1 }) {
+		t.Fatal(d.HTTP() != nil, h.reinstated.Load())
+	}
+	if h.afterWithdraw.Load() != 1 || exists(marker) {
+		t.Fatal(h.afterWithdraw.Load(), exists(marker))
+	}
+	// Stopped while withdrawn: the next start puts it back as withdrawn, once.
+	h.teardown()
+	h.d = nil
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return !exists(marker) }) {
+		t.Fatal("marker left")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if h.reinstated.Load() != 2 || h.afterWithdraw.Load() != 2 {
+		t.Fatal(h.reinstated.Load(), h.afterWithdraw.Load())
+	}
+}
+
+// The user's own proxy server carries everything the rule does not send through Uni VPN, also
+// while another program holds the SOCKS port.
+func TestPACPassesEverythingElseToTheManualProxy(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.DefaultDomains = []string{"intranet.example.edu"}
+	up := &pac.Upstream{HTTP: "PROXY proxy.corp:8080", HTTPS: "PROXY proxy.corp:8080"}
+	d := h.start(func(o *Options) { o.ManualProxy = func() *pac.Upstream { return up } })
+	want := pac.BuildPACVia([]string{"intranet.example.edu"}, []string{"mfa.uni-heidelberg.de"}, h.cfg.SocksPort, up)
+	if p, _ := d.PAC(); p != want {
+		t.Fatal(p)
+	}
+	d.mu.Lock()
+	d.socksTaken = true
+	d.mu.Unlock()
+	if p, _ := d.PAC(); p != pac.BuildPACVia(nil, nil, h.cfg.SocksPort, up) {
+		t.Fatal(p)
+	}
+	up = nil
+	if p, _ := d.PAC(); p != pac.Direct {
+		t.Fatal(p)
+	}
+}
+
+// VB-6: a reinstate the system refused keeps the marker and is tried again at the next tick,
+// and the same refusal is logged once.
+func TestAFailedReinstateIsTriedAgain(t *testing.T) {
+	if platform.IsMacOS {
+		t.Skip("macOS: Cover puts the rule back, so a failed reinstate drops the marker (reinstateRule)")
+	}
+	h := newHarness(t)
+	h.ruleRefused.Store(true)
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return h.reinstated.Load() >= 3 }) || !exists(marker) {
+		t.Fatal(h.reinstated.Load(), exists(marker))
+	}
+	if n := strings.Count(h.logs.String(), "Could not put the rule for the websites on"); n != 1 {
+		t.Fatal(n, h.logs.String())
+	}
+	h.ruleRefused.Store(false)
+	if !waitFor(3*time.Second, func() bool { return !exists(marker) }) {
+		t.Fatal("the marker stays")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if !strings.Contains(h.logs.String(), "is on again") {
+		t.Fatal(h.logs.String())
+	}
+}
+
+// WA-L3, WD-2: where the system has no proxy setting to write (i3 or sway without gsettings),
+// the marker goes at the first reinstate: nothing is put back, and uninstall does not read it
+// as withdrawn.
+func TestAnUnavailableReinstateDropsTheMarker(t *testing.T) {
+	h := newHarness(t)
+	h.ruleAnswer.Store("unavailable")
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return !exists(marker) }) {
+		t.Fatal("the marker stays", h.reinstated.Load())
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := h.reinstated.Load(); n != 1 || strings.Contains(h.logs.String(), "is on again") {
+		t.Fatal(n, h.logs.String())
+	}
+}
+
+// WD-3: the Store package kept another rule the user chose since: the marker goes, and the
+// log does not say ours is on again.
+func TestAKeptRuleIsNotLoggedAsOnAgain(t *testing.T) {
+	h := newHarness(t)
+	h.ruleAnswer.Store("kept")
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return !exists(marker) }) {
+		t.Fatal("the marker stays")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if logs := h.logs.String(); strings.Contains(logs, "is on again") || !strings.Contains(logs, "another rule") {
+		t.Fatal(logs)
 	}
 }

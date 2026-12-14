@@ -23,6 +23,7 @@ import (
 
 	"github.com/DavidVinu/uni-vpn/internal/config"
 	"github.com/DavidVinu/uni-vpn/internal/messages"
+	"github.com/DavidVinu/uni-vpn/internal/pac"
 	"github.com/DavidVinu/uni-vpn/internal/tunnel"
 	"github.com/DavidVinu/uni-vpn/internal/tunnel/fakeoc"
 )
@@ -62,15 +63,19 @@ type harness struct {
 	domainsPath string
 	logs        *syncBuffer
 	wallOffset  atomic.Int64 // seconds added to the wall clock (Python mocks time.time)
+	monoOffset  atomic.Int64 // seconds added to the monotonic clock
 	probeResult atomic.Bool
 	unversioned atomic.Bool
 	covered     atomic.Int64 // ProxyCover calls
 	// otherListens: another account holds the status port (OtherAccountListens).
-	otherListens atomic.Bool
-	withdrawn    atomic.Int64 // ProxyWithdraw calls
-	reinstated   atomic.Int64 // ProxyInstall calls
-	knocked      atomic.Int64 // Knock calls
-	cisco        atomic.Bool
+	otherListens  atomic.Bool
+	withdrawn     atomic.Int64 // ProxyWithdraw calls
+	reinstated    atomic.Int64 // ProxyInstall calls
+	ruleRefused   atomic.Bool  // ProxyInstall fails, as Windows refusing reg.exe
+	ruleAnswer    atomic.Value // ProxyInstall's result when set ("unavailable", "kept")
+	afterWithdraw atomic.Int64 // of them, after a withdraw
+	knocked       atomic.Int64 // Knock calls
+	cisco         atomic.Bool
 
 	mu          sync.Mutex
 	password    []byte
@@ -192,10 +197,23 @@ func (h *harness) start(edit func(*Options), before ...func(*Daemon)) *Daemon {
 			defer h.mu.Unlock()
 			h.refreshed = append(h.refreshed, port)
 		},
-		ProxyUnversioned:    func(int) bool { return h.unversioned.Load() },
-		ProxyCover:          func(int) { h.covered.Add(1) },
-		ProxyWithdraw:       func(int) bool { h.withdrawn.Add(1); return true },
-		ProxyInstall:        func(int) { h.reinstated.Add(1) },
+		ProxyUnversioned: func(int) bool { return h.unversioned.Load() },
+		ProxyCover:       func(int) { h.covered.Add(1) },
+		ProxyWithdraw:    func(int) bool { h.withdrawn.Add(1); return true },
+		ProxyInstall: func(_ int, withdrawn bool) (string, error) {
+			if withdrawn {
+				h.afterWithdraw.Add(1)
+			}
+			h.reinstated.Add(1)
+			if h.ruleRefused.Load() {
+				return "failed", nil
+			}
+			if answer, ok := h.ruleAnswer.Load().(string); ok {
+				return answer, nil
+			}
+			return "ok", nil
+		},
+		ManualProxy:         func() *pac.Upstream { return nil },
 		OtherAccountListens: func(int) bool { return h.otherListens.Load() },
 		Knock:               func(int) { h.knocked.Add(1) },
 		RepairStart:         func() (Process, error) { panic("no repair in tests") },
@@ -208,6 +226,8 @@ func (h *harness) start(edit func(*Options), before ...func(*Daemon)) *Daemon {
 	log := slog.New(slog.NewTextHandler(io.MultiWriter(h.logs), &slog.HandlerOptions{Level: slog.LevelInfo}))
 	d := New(h.cfg, log, opts)
 	d.wall = func() float64 { return float64(time.Now().UnixNano())/1e9 + float64(h.wallOffset.Load()) }
+	mono := d.mono
+	d.mono = func() float64 { return mono() + float64(h.monoOffset.Load()) }
 	// The tests reconnect every second; really waiting for the next one-time code window
 	// (up to 30 s) would slow them down. Only the OTP tests use the original.
 	d.otpWait = func(float64) float64 { return 0 }

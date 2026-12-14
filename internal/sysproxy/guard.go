@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -19,9 +20,13 @@ const GuardSocket = "/var/run/de.davidvinu.uni-vpn.guard.sock"
 
 // GuardVersion is what the guard does: raise it with every change to internal/guard, so that
 // setup and Repair put the newer guard in place (it comes only with the .pkg or an
-// administrator's password, never with the automatic updates) and a standard account asks for
-// Repair until then (daemon Unguarded).
-const GuardVersion = 1
+// administrator's password, never with the automatic updates). 2: another local tool's
+// address switched off gets ours.
+const GuardVersion = 2
+
+// GuardSafeVersion is the oldest guard a standard account connects with (daemon Unguarded):
+// raise it only when an older guard lets another account's program take the rule.
+const GuardSafeVersion = 1
 
 // GuardClient sends one request to the guard and returns its answer ("on V", "off", "held").
 type GuardClient func(request string) (string, error)
@@ -29,15 +34,30 @@ type GuardClient func(request string) (string, error)
 // GuardState: running, the guard answers; current, it is at least GuardVersion. One that does
 // not know "version" is older.
 func GuardState(ask GuardClient) (running, current bool) {
+	running, n := guardNumber(ask)
+	return running, n >= GuardVersion
+}
+
+// GuardSafe: the guard runs and is at least GuardSafeVersion.
+func GuardSafe(ask GuardClient) bool {
+	_, n := guardNumber(ask)
+	return n >= GuardSafeVersion
+}
+
+// guardNumber is 0 for a guard that does not know "version" (or does not run).
+func guardNumber(ask GuardClient) (running bool, n int) {
 	if ask == nil {
-		return false, false
+		return false, 0
 	}
 	if v, err := ask("version"); err == nil {
 		n, err := strconv.Atoi(v)
-		return true, err == nil && n >= GuardVersion
+		if err != nil {
+			n = 0
+		}
+		return true, n
 	}
 	_, err := ask("state")
-	return err == nil, false
+	return err == nil, 0
 }
 
 // AskGuard is the GuardClient of this Mac.
@@ -94,6 +114,14 @@ const defaultHTTPPort = 1081
 // (http://127.0.0.1:1089/proxy.pac of a proxy app) is not.
 func LooksOurs(url string) bool { return reOurs.MatchString(url) || url == PacURL(defaultHTTPPort) }
 
+// OtherLocal: rule is the address of another program of this computer (Clash Verge Rev's
+// http://127.0.0.1:33331/commands/pac), not one of ours. Such a tool leaves it switched off when
+// it switches the system proxy off; a company's PAC switched off is the user's choice.
+func OtherLocal(rule string) bool {
+	u, err := url.Parse(rule)
+	return err == nil && loopback(u.Hostname()) && !LooksOurs(rule)
+}
+
 // installGuarded is Install where the guard runs: it switches our rule on and off itself, so
 // only a setting that is not ours is replaced here (as Apply did, with an administrator's
 // password where macOS asks). ok is false when the guard did not answer: then Install goes on
@@ -128,7 +156,7 @@ func (s *System) installGuarded(httpPort int, before *Snapshot) (result string, 
 }
 
 // uninstallGuarded is Restore where the guard runs: it switches our rule off once this account
-// no longer wants it, so only what was not ours is put back, and only where it differs now.
+// no longer wants it, so only what was not ours is put back, and only where ours is still set.
 // ok is false when the guard did not answer.
 func (s *System) uninstallGuarded(saved *Snapshot) (err error, ok bool) {
 	if _, err := s.Guard("unwant"); err != nil {
@@ -150,7 +178,8 @@ func (s *System) uninstallGuarded(saved *Snapshot) (err error, ok bool) {
 		if e.URL == "" || LooksOurs(e.URL) || (known && !slices.Contains(names, e.Name)) {
 			continue
 		}
-		if svc, ok := now[e.Name]; ok && svc.URL == e.URL && svc.Enabled == e.Enabled {
+		// Only while the service still has our address, on or off: a PAC the user chose since stays.
+		if svc, ok := now[e.Name]; ok && !LooksOurs(svc.URL) {
 			continue
 		}
 		cmds = append(cmds, []string{"networksetup", "-setautoproxyurl", e.Name, e.URL})

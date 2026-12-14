@@ -2214,3 +2214,406 @@ the reviewers (no Mac here); the guard's darwin code was cross-compiled and read
   requestListeningState does nothing (it is redrawn whenever the panel opens).
 - Site and CI: a 32-bit Android tablet in desktop mode is told "this phone" (the download is
   right); macos-trash's worst-case waits leave little room before its 30-minute limit.
+
+## December burn-down, round 1
+
+Scope: the whole repository at dbe23ba (after PR #91, the Windows package for the Microsoft
+Store), five reviewers in the same five areas as before: the core's connect path and local API;
+the core's system parts; the desktop apps, page and installers; the phones; the site with CI and
+texts. **No Critical or High.** Five Medium, four of them in the Windows package, which is not
+offered to anyone yet (the site's Store link is empty).
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| DC-3 | Setup version on Windows: a hand-written `host` in config.toml starting with `-` (for example `--config=FILE`) became an option of the elevated openconnect, so a program of the user could run code as administrator | Medium | fixed: such a host is refused, and `--` goes before the host in every openconnect command line |
+| DS-1 | Windows package: the rule for the websites never went on when the status port was busy at the core's start (setup version still running, or another account) | Medium | fixed: it goes on once the port is the core's (TestPackageRuleGoesOnOnceTheStatusPortIsFree fails before) |
+| DC-2, DS-2 | Windows package: every start replaced the proxy setting the user chose since | Medium | fixed: once the rule went on, a later setting of the user's stays (TestWindowsInstallOnceKeepsALaterSetting) |
+| DC-1, DD-1 | Windows package: removing the app left password, TOTP secret and sync key in Credential Manager (MSIX runs no uninstaller), against what the privacy page says | Medium | fixed: the package keeps them in an encrypted file of its own (key sealed with DPAPI for the account), which Windows deletes with the app; privacy page says so |
+| DW-1 | Site with a Store link: the setup was called "full version, also for apps outside the browser", which it is not | Medium | fixed: "Setup file from this website (needs administrator rights)" in all six languages |
+
+### Fixed with this round (Low)
+
+- Windows package: no Wintun warning in its log; no Repair (there is no installer to run again);
+  the in-process tunnel tells the gateway "win" like openconnect.exe; the manifest no longer
+  lists Japanese; its startup task starts the window hidden; it opens otpauth:// links.
+- Android: a rule poll cancelled while it was refreshing took down the next poll's tunnel for up
+  to 30 s (VPN off and on again quickly); the widget showed "on" after the app's process ended
+  without stopping the VPN (force stop, crash).
+- iPhone: the Control Center switch let the open app start its core again before the VPN said
+  "connecting" (a few seconds' delay or one failed start).
+- CI: a newer push to a pull request ends its older run.
+
+### Left as they are (Low), round 1
+
+- Windows package: removing the app while the rule is on leaves the rule (MSIX runs no code at
+  removal). Browsers then go direct; a setting the user had before the first start is not put
+  back. Only a program of another account listening on 127.0.0.1:1081 could then serve this
+  account's rule.
+- Windows package: in-process, the SOCKS port is taken only after the login, so a port taken
+  during a long Duo push costs one more push; with both versions installed, the setup's
+  installer ends the package's window and core by name until the next login.
+- Mac: the app's re-registration (PR #90) also runs once right after a first install.
+- Site: Windows 7/8.1 and 32-bit Windows are offered the setup, which refuses at the end; an
+  empty line under the Windows guide; the Mac "Open Anyway" help (PR #92) shows only after a
+  download click.
+- CI: the in-process Windows core is built in the job every release needs.
+
+## December burn-down, round 2
+
+Scope: the branch after round 1 (3dc4163), five reviewers split by flow instead of package:
+the core's state machine and local API; tunnels, login and setup; system parts, updates, sync
+and installers; the page, shells, site and CI (page driven in headless Chromium against real
+cores); the phones plus a review of every round-1 fix (`--` checked against the real openconnect
+9.12). **No Critical or High.** Seven Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| RA-1 | Each wake from sleep signed in again when the VPN was used in the last minute before sleep, and each sign-in renewed that minute: a Mac with Power Nap could send Duo pushes all night | Medium | fixed: use from before the sleep no longer counts; use right after the wake still does (TestResumeWithoutUseDoesNotSignInAgain, TestResumeKeepsUseAfterTheWake) |
+| RB-1 | Kassel (both entries) now signs in only on a web page (SAML): every connect failed after setup | Medium | fixed: listed as web sign-in, not supported yet |
+| RB-2 | Windows package: the profile's sign-in group and "no web sign-in" never reached the in-process openconnect (Stanford, UIUC ended in "web sign-in required") | Medium | fixed: the Windows libopenconnect gets the same patch as the iPhone's (TestAuthGroupInTheFirstRequest, replaying Stanford's answers) |
+| RB-3 | Windows package: the extra certificates (internal/certs) were never trusted in-process (OSU, HKU) | Medium | fixed: openconnect_set_cafile with the same file as the setup version (TestCAFileIsTrusted) |
+| RC-1 | Sync: a stolen device could rewrite another device's row with its own key, so removing it sealed the new key for the thief and locked the real device out | Medium | fixed: a device's row counts only when the device wrote it, keys are pinned when first seen, removal seals only to pinned keys, a device repairs its own row (TestStolenDeviceCannotTakeAnotherDevicesRow and two more) |
+| RC-2 | A manual proxy (company proxy, Clash, v2rayN) was silently bypassed: our rule sent every other site direct | Medium | fixed: the rule sends other sites to the user's manual proxy (Windows, macOS, GNOME, KDE), honouring its bypass list; setup says so |
+| RC-3 | A release whose core passes `--version` but fails at start would strand every updated desktop (the update check lives in the core) | Medium | fixed: updates keep the previous files; a new core that does not settle within four starts in 10 minutes puts them back and that commit is not installed again; the smoke test also reads config.toml |
+
+### Fixed with this round (Low)
+
+- An automatic update could install while Repair ran.
+- Windows package: a damaged or unopenable key file now gets a new key instead of failing every
+  password read for good; its start failures show the "another program is in the way" text
+  instead of "Click Repair"; a manual proxy set after the first start is kept.
+- A config.toml host starting with `-` gets the address text. TAMU's and Waterloo's sign-in
+  groups were gone; they now name the remaining ones.
+
+### Left as they are (Low), round 2
+
+- TAMU retires its Cisco VPN on 2026-12-23 (noted in its entry); decide then.
+- Sync: a member can still add a device row under an id of its own (looks like a newly linked
+  device, needs a protocol change); a key planted before a device first sees the real one is
+  pinned; removals made on an older version still seal to the rows' keys.
+- Manual proxy: a change while the core runs reaches browsers when they reload the rule; address
+  ranges and ports in bypass lists are ignored; KDE's reversed list; proxies with a password.
+- Rollback: not run on a real Windows or Mac; if the release that goes back is the first one that
+  added the Mac app window, the login item can still name it (every current user has it).
+- Halle and Flensburg may now ask for a one-time code ("PASSCODE:"); not verifiable without an
+  account. A TOTP file left by a crash during sign-in stays in the log folder; an unreadable
+  ~/.apport-ignore.xml is replaced; a `%` in the Windows install path; a page reload during
+  Heidelberg's first short-way setup lands on Settings instead of "All set"; the Mac .pkg does
+  not refuse an older version; the relay charges a failed group update; macOS sets the rule only
+  in the current network location; a shared NFS home; uninstall leaves other Windows accounts'
+  rules; the pairing direction comes only from the code; the Store's otpauth protocol is not
+  tested on Windows.
+
+## December burn-down, round 3
+
+Scope: the branch after round 2 (fbe4817), five reviewers: the update rollback; the manual
+proxy, sync pinning and sleep fixes; Windows end to end; Mac and Linux end to end; security
+across the repository. **No Critical.** One High, six Medium, five of them in round 2's fixes.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| SE-1 | Windows: a program of another account in session 0 (an S4U scheduled task, an SSH session) passed every owner check: it could use this account's local API (sync offer, so its password and TOTP secret), its SOCKS port, and hold the status port without counting as another account | High | fixed: a session-0 client is judged by its account; the API serves such service clients only the rule (WinHTTP's auto-proxy service fetches it); a service holding the status port counts as another account's (TestSessionZeroGoesByAccount, TestServiceGetsOnlyThePAC, TestServiceListenerIsAnotherAccounts) |
+| SB-1, SC-1 | Windows package with a manual proxy: after a withdraw for another account the rule never came back (regression of RE-3) | Medium | fixed: after our own withdraw only another program's rule is kept |
+| SD-1 | Mac: the manual proxy came from the first service with one, also an unused one (an office proxy on Ethernet carried all Wi-Fi traffic) | Medium | fixed: read from `scutil --proxy`, the settings in use (one call instead of several per service) |
+| SD-2 | Linux desktops whose browsers read the environment (Xfce, LXQt, KDE "system proxy configuration"): a proxy in http_proxy and friends was still bypassed | Medium | fixed: read from the environment, the user manager's environment and /etc/environment |
+| SA-1 | Rollback: a clean stop (Repair, logout, restart) counted as a failed start, so four quick restarts could roll back a good release and skip it | Medium | fixed: only starts that never got ready, or crashed after it (Go's crash report on file), count (TestStopsAfterReadyDoNotCount, TestCrashesAfterReadyCount) |
+| SA-2 | Mac: going back from the first update after a .pkg install left the login item on a deleted app | Medium | fixed: the login item goes back to the .pkg's app; emptied folders are removed (TestGoingBackFromTheFirstUpdatedMacApp) |
+
+### Fixed with this round (Low)
+
+- Manual proxy: one on our own ports is ignored (no loops); IPv6 proxy addresses work.
+- Rollback: the Windows supervisor's retries count per version; a pending update of a skipped
+  commit is not installed; a standard Windows account that cannot write the trial file takes no
+  part quietly; docs/go-switch.md describes the trial.
+- Windows package: extra-ca.pem ships next to the core for profile paths that are not ASCII;
+  the secrets are dropped only on DPAPI errors that mean the key can never be opened.
+- docs/sync.md: the pinned key protects, the writer field alone does not.
+
+### Left as they are (Low), round 3
+
+- A session-0 client whose account cannot be named still reaches the SOCKS port (antivirus web
+  shields); the API refuses it.
+- Manual proxy: a tool such as Clash clearing our rule's address itself looks like the user's
+  choice to the Windows package; Linux trusts install-time manual keys that are still set after
+  the tool is gone; on macOS another account's all-direct rule ignores the manual proxy.
+- Rollback: copying the previous files happens under the daemon's lock (moving it out risks a
+  wrong restore); leftovers Windows had in use stay until the next update; not run on a real
+  Windows or Mac.
+- Windows: both versions in one account run two cores with separate password stores; Repair's
+  fallback right after an update may not lift the supervisor's job; the Store tray starts a core
+  every minute while another account holds the port; the sleep fix still allows one sign-in
+  after a wake when browser connections were waiting with the tunnel down.
+- The release manifest is trusted over HTTPS only (by design); the Mac guard's log follows
+  symlinks (an admin account's program could only truncate a file).
+
+## December burn-down, round 4
+
+Scope: the branch after round 3 (48a5a01), five reviewers: round 3's fixes; the rollback with
+fresh eyes (real binaries, update from main to this version and on to a crashing one); Windows
+privilege boundaries of the setup version; the core's daily flows; everything outside the core
+plus the branch's live CI runs. **No Critical.** Two High, both in CI (no release would have
+gone out), two Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| TE-1 | CI: a new Windows test kept crash.log open (debug.SetCrashOutput), so `go (windows-latest)` failed and no release would publish | High | fixed: the tests stop recording crashes; production also closes the file once the trial ends |
+| TE-2 | CI: the Intel Mac runtime build hit its 30-minute limit (Homebrew has no Intel bottles), so no release would publish | High | fixed by PR #92 (merged into this branch) |
+| TA-1 | Manual proxy: a host typed with a scheme (`http://proxy.corp`) or its port was dropped, so other sites went direct on networks that need the proxy (regression of round 3's IPv6 change) | Medium | fixed: scheme and port are taken apart before an IPv6 check |
+| TD-1 | A Connect click that never finished (lid closed during the push, or clicked while offline) signed in again at every wake | Medium | fixed: a click from before the sleep ends at the wake; a click's retries end with the back-off |
+
+### Fixed with this round (Low)
+
+- A refused password is no longer tried again by every new core (kept until a new password, a
+  connect or Try again).
+- Installs set up for FAU or TU Dresden (removed 2026-10-19) load as "other" with their old
+  gateway instead of "settings broken".
+- A Linux keyring unlocked after the 20 s wait is read again at the next page load.
+- Rollback: a stale pending update of another Windows account no longer downgrades the shared
+  install; only the account that got ready ends the trial on it; the restart after going back
+  does not depend on the log opening.
+- Windows: virtual service accounts in session 0 count as services; the tray hands its page only
+  to a pipe of this account's own process.
+- Manual proxy: 0.0.0.0, `[::]` and ip6-localhost on our ports count as loops.
+- Site: 32-bit x86 Linux gets the full list instead of the 64-bit packages.
+
+### Left as they are (Low), round 4
+
+- Rollback design limits: a hang, a crash later than a minute after ready, an exit or kill
+  after ready, a crash before the trial point, or a bug in the new version's own rollback code
+  do not go back; crash times compare whole seconds of two clocks (NFS homes).
+- Windows setup version: the elevated side writes fixed names in the user's logs folder
+  (junctions; known class); another account can squat the tray's pipe name, so a click on the
+  Start menu entry does nothing; the inner SOCKS server has no owner check (exists only while
+  connected, cannot start a sign-in; same as SR-6); the Wintun adapter name is shared by all
+  accounts (only with changed ports).
+- A declined Duo push is not kept across a restart; a password changed outside the app shows
+  "refused" until Try again.
+- CI does not cancel superseded push runs of a pull request's branch.
+
+## December burn-down, round 5
+
+Scope: the branch after round 4 (1e86dbc, with main's PR #92), five reviewers: round 4's
+fixes; a Windows, a Mac and a Linux plus phones user's whole journey; CI, release, sync with an
+older device in the group (main's devsync against this branch's, both directions), and a
+security pass over everything new. CI of 1e86dbc: every job green but the Intel Mac runtime
+build, which builds from source before main's monthly cache exists. **No Critical.** One High,
+three Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| UC-1 | Mac with Clash Verge Rev: it leaves its own address, switched off, on Wi-Fi at each start, and neither the guard nor the core put our rule back (any other address counted as the user's), so the listed websites went direct | High | fixed: a switched-off address that is not ours counts as unset, in the guard (version 2) and in the core's own Cover (TestAnAddressSwitchedOffIsNotKept, TestMacCoverReplacesAnAddressSwitchedOff) |
+| UD-1 | Linux: uninstalling switched off a proxy setting the user chose after installing (manual proxy, company PAC) | Medium | fixed: restored only while the setting is still our rule; Windows the same (TestLinuxUninstallKeepsALaterChoice) |
+| UE-1, UA-2 | Sync from an install set up for FAU or TU Dresden sent "other" without a gateway, so the linked device stayed at setup | Medium | fixed: config.toml is rewritten once to "other" with the old gateway, group and suffix (TestRetiredUniversitySyncsItsGateway) |
+| UB-1 | Windows package in S mode (only Store apps, reg.exe blocked): the rule never went on, silently | Medium | fixed: the package writes the registry itself with write virtualization off (reg.exe as fallback); a failed rule is logged. Checked by the windows-msix CI job |
+
+### Fixed with this round (Low)
+
+- A refused password is kept across restarts only for the gateway's own "Login failed"
+  verdicts, not for an unknown exit; a sign-in newer than the verdict wins. "Session terminated
+  by server", "Set up tun device failed" and "Client connection terminated" are no password
+  failures.
+- Linux: installing again backs up a later choice of the user; a withdraw for another account
+  puts back what the rule replaced (another PAC, auto-detect). Windows and Linux backups never
+  keep our own rule. The withdraw marker is written before the withdraw.
+- A standard Mac account keeps connecting with a version-1 guard; setup, Repair and the .pkg
+  bring version 2.
+
+### Left as they are (Low), round 5
+
+- Mac standard account with a version-1 guard and Clash Verge: fixed after its next .pkg or
+  Repair (the guard never comes with automatic updates).
+- Mac: a foreign PAC the user switches off after the install is replaced by ours; trashing the
+  app on a standard account whose setup replaced a proxy setting asks for an administrator's
+  password; the app put back from the Trash after the guard removed itself needs Repair; a busy
+  guard can count as missing; the Intel runtime cache delays security fixes up to a month.
+- Two Windows accounts: after one account's rollback, the other keeps running the bad version
+  until its next login; the tray started "as administrator" by hand ignores clicks.
+- scutil's text layout is trusted (no value a network controls found there).
+
+## December burn-down, round 6
+
+Scope: the branch after round 5 (fec0f47), five reviewers: round 5's fixes; the proxy rule as
+one state machine (a model driving the real sysproxy and guard code against stateful fakes for
+Windows setup and package, three kinds of Mac, GNOME, KDE and Xfce, 20 to 24 event sequences
+from 4 starting settings each); the core's daily flows; the live CI; the apps and phones.
+CI of fec0f47: all 23 pull-request jobs green, including the Store package (the rule reached the
+real registry). **No Critical or High.** Three Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| VA-1 | Windows package: should the Store withhold the unvirtualized-registry capability, the package's own write would land in its private copy without an error, and browsers would never get the rule | Medium | fixed: after its own write the package reads the value from outside (reg.exe query) and writes with reg.exe when it differs; the CI test checks which path wrote |
+| VB-1 | Linux (GNOME, KDE) with Clash Verge Rev: it switches the rule off and leaves its own address at each start, and nothing put ours back (the Linux side of UC-1) | Medium | fixed: Cover puts the rule back when the setting is off with another tool's address (TestLinuxCoverPutsTheRuleBackAfterAnotherToolSwitchedItOff) |
+| VC-2 | The setup screens (page, iPhone, Android) asked the core to connect again whenever it was idle, undoing the retry bound: 49 sign-ins (Duo pushes) in 8 s against a failing gateway | Medium | fixed: the screens' own requests stop once a click's tries are over; a click still connects (TestSetupScreenKeepsTheRetryBound) |
+
+### Fixed with this round (Low)
+
+- Proxy rule: a failed reinstate is tried again; an old core's withdraw no longer overwrites
+  the backup; a withdraw counts only when the setting itself was ours; uninstall on the Mac and
+  on Windows puts back a backup only where the rule is still ours.
+- A refused password survives a busy SOCKS port at start; a code refused for good is kept like a
+  refused password; a lid closed while connecting shows "not connected", not "Disconnected";
+  Linux ocproxy's "Set up tun script failed" is no password failure.
+- Mac app: the Login Items alert no longer holds up the status poll; after going back from an
+  update the menu bar app moves to the app in /Applications; a failed switch to an updated app
+  no longer blocks later ones. Linux app: an otpauth link as the first argument works.
+- Tunnel tests wait longer for a ready tunnel on a loaded machine (one flaky run seen).
+
+### Left as they are (Low), round 6
+
+- Windows: a tool that clears AutoConfigURL looks like the user's choice (uninstall then leaves
+  it empty); while the package's registry stays virtualized it does not see the user's later
+  changes; the Store must approve unvirtualizedResources (Partner Center, with a reason).
+- A real wrong password on a gateway whose message is not "Login failed" is tried once per
+  restart; uninstall does not know a non-default port's old plain address; a Mac standard
+  account set up while another account holds the port keeps a foreign PAC on a service, silently.
+
+## December burn-down, round 7
+
+Scope: the branch after round 6 (2275f8d), five reviewers: round 6's fixes; the proxy rule
+model ported and extended (Clash Verge on every system, the user switching off, another account,
+an update from main during a withdraw: 24 sequences x 4 starting settings x 7 kinds of system);
+the whole branch read as one merge (full Go suite and Python tests); a sweep of untouched parts
+(parsers fuzzed 30 to 45 s each, 300 parallel connections through SOCKS and the network stack,
+contract tests 12/12 against both cores); the live CI. **No Critical.** One High (CI only), two
+Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| WB-1 | CI: a new daemon test assumed a retry that the core deliberately skips on macOS, so `go (macos-latest)` failed and the iPhone job was skipped | High | fixed: the test skips on macOS; no other test depends on the OS that way (checked with macOS forced) |
+| WC-3 | Windows with Clash Verge Rev: each Clash start deletes AutoConfigURL, and nothing put our rule back (the Store package only at its next start) | Medium | fixed: Cover puts the rule back on an empty setting while Uni VPN is installed and no other account holds the port (TestWindowsCoverPutsTheRuleBackAfterAnotherToolDeletedIt) |
+| WC-1 | Linux: set up while Clash's system proxy was on, then Clash quit: uninstall restored a manual proxy to Clash's dead port, so browsers had no internet | Medium | fixed: a manual proxy only on this computer that nobody answers is not put back (TestLinuxUninstallDoesNotPutBackADeadLocalProxy) |
+
+### Fixed with this round (Low)
+
+- Linux and Mac: a company PAC the user switched off stays off (only another local tool's
+  address switched off counts as unset, guard version 2 included); an uninstall during an older
+  core's withdraw puts the backup back; Mac uninstall keeps the user's off.
+- A reinstate with nothing to write drops its marker; a kept rule is not logged as "on again".
+- A refused one-time code is tried again by the next core (round 6's VC-4 reversed: clocks not
+  yet synced at boot and two devices in one code window healed themselves before).
+- Mac app: the status poll also runs while an alert is up.
+- `--selftest` never writes config.toml.
+- README no longer offers the Python installers; they refuse to run over the current Uni VPN.
+- Gateway addresses with port 0 or above 65535 are refused.
+
+### Left as they are (Low), round 7
+
+- Windows: a user who empties the rule by hand gets it back within 5 minutes while Uni VPN is
+  installed (uninstall is the way out); after Clash's start the rule can stay off up to 5 min.
+- The user switching our rule off and Clash then writing its own address looks like Clash alone.
+- The network stack stops reading after its first read error (no way to trigger it found).
+
+## December burn-down, round 8
+
+Scope: the branch after round 7 (8a65053), five reviewers: round 7's fixes; the proxy rule model
+extended (reboot, Clash starting after the core, Clash switched off while running, Group Policy,
+the user switching Windows "Use setup script" off: about 31 new sequences x 7 kinds of system);
+a fresh read of multi-round paths (markers, connect-loop flags, updater rollback, packaged key
+store) with the full Go suite; the real core driven in headless Chrome through setup, refusals,
+network loss, settings and sync; the live CI (all jobs green). **No Critical, no High.** Three
+Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| XA-1 | A dead one-time code secret cost two refused sign-ins at every core start (privacyIDEA/LinOTP lock all tokens after about 10) | Medium | fixed: a note keyed to a fingerprint of the secret; the next core tries once, then stops sending sign-ins until the secret changes or a click (TestADeadCodeSecretStopsAfterTheSecondCore: refusals 2, 3, 3, 3 instead of 2, 4, 6, 8) |
+| XD-1 | After the retry limit, setup stayed on a "Connecting" spinner reading "Not connected" with no reason, and Finish said "All set" | Medium | fixed on page, iPhone and Android: reason, Try again, and Finish says "Not connected"; the core stops at once with the reason kept (TestTriesOverStopsWithoutTheLastWait, checked in headless Chrome) |
+| XD-2 | Automatic code setup blamed the code when the university's gateway was down | Medium | fixed: the setup shows the real connect failure (TestEnrollSaysTheGatewayFailed) |
+
+### Fixed with this round (Low)
+
+- Windows Store package: Cover keeps a manual proxy that the install step keeps.
+- Windows: Cover over an empty setting records it, so uninstall keeps the user's off.
+- Linux: Cover over another local tool's off records 'none', so uninstall does not put Clash's
+  proxy back.
+- 0.0.0.0, [::], 127.1 and 127.0.1 count as this computer.
+- get.ps1 and install.ps1 also refuse over a Store or 32-bit-path install; README drops -NoGui.
+- Main screen shows the last error after the tries; a typed code older than 60 s is not sent;
+  "Update sign-in code" from the main screen returns there.
+- Windows package: a key that cannot be unsealed shows the locked-passwords message.
+
+### Left as they are (Low), round 8
+
+- A proxy address on the computer's LAN address is not seen as this computer (the address
+  changes with the network).
+- Mac without the guard: uninstall can take another account's withdraw for the user's off.
+- Mac standard account set up while another account holds the port: a company PAC switched off
+  never gets our rule (needs a new guard request).
+- Resuming a failed code step reopens it; retries wait about 25 s for a new code; changing
+  university keeps the old website list.
+
+## December burn-down, round 9
+
+Scope: the branch after round 8 (b4b64a1), five reviewers: round 8's core and page fixes (real
+core in headless Chrome); round 8's proxy rule and installer fixes with the event model re-run;
+the phone setup changes read as a compiler would; a fresh sweep across rounds with the full Go
+and Python suites; the live CI (all 23 jobs green, including the first iPhone and Android builds
+of round 8). **No Critical, no High.** Two Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| R9C-1 | Automatic code setup ending on a gateway error said "Uni VPN tries again", but nothing tried again | Medium | fixed: it gives the reason and says to try again with a new code in a minute (TestEnrollSaysTheGatewayFailed) |
+| R9P-1 | Windows Store package with Clash Verge Rev's system proxy on: round 8's "keep a manual proxy" left our rule off for good | Medium | fixed: a manual proxy on this computer counts as a tool's, so Cover puts the rule back (TestR9PackageClashSystemProxyRemovesTheRuleForGood) |
+
+### Fixed with this round (Low)
+
+- Once the tries are over, the reason no longer says "Uni VPN tries again" (page and phones).
+- Windows: a tool that saves and restores the proxy settings no longer loses the company PAC.
+- A setup screen's automatic re-ask respects the refused-code note; only a click gets one try.
+- A typed code's age is also measured on the monotonic clock.
+- A daemon test no longer depends on timing.
+
+### Left as they are (Low), round 9
+
+- Decimal and hex forms of 127.0.0.1 are not seen as this computer.
+- The "Not connected" end page of the setup does not update when the VPN connects later.
+- "Update sign-in code" from the main screen, then Settings from the tray, lands on the main
+  screen.
+- A refused-code note of 1 makes the next try a single one; another device using that code
+  window then stops automatic connecting until a click.
+- The Python-era core still reports "tries again" after the tries.
+- After a rollback to an older core that signs in fine, the newer core's refused-code note stays
+  until a click (a check by file time was tried and dropped: a clock set back voided the note at
+  every start, final re-audit FC-1).
+
+## December burn-down, final re-audit
+
+Scope: the branch after round 9 (16b48f7), four reviewers: the Go core in depth; the proxy rule,
+guard, installers and native shells with the event model re-run (violation sets identical to round
+9, R9P-1 fixed at model level); the page against the real core in headless Chrome, all 6 locales,
+the phone apps and the site; a whole-branch sweep (upgrade from main and rollback, workflows,
+relay) with the full suites (Go 1084 passed, 5 skipped, -race; Python 600 OK, 17 skipped; relay
+10/10; install dry run) and CI (run 49206878941, 23 of 23 jobs green). **No Critical, no High.**
+One borderline Medium, caused by round 9:
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| FC-1 | Round 9's rollback check compared file times, so with the clock set back every core start sent two refused codes again | Medium (borderline) | fixed: that check dropped (back to round 8's audited 2, 3, 3, 3, 3); the rollback case it served is left as a Low above |
+
+### Left as they are (Low), final re-audit
+
+- The "wait a minute, new code" advice also shows for a server certificate failure.
+- Windows setup version: uninstalling while Clash's system proxy is on puts the old PAC back over
+  Clash's proxy until Clash's next start.
+- InstallOnce logs "another rule stays" for a proxy on this computer that Cover then replaces.
+- Phone home screens do not show the reason after the tries; "Try again" on the page drops
+  keyboard focus; an uncatalogued gateway text stays English; a rebuilt iPhone setup can say
+  "All set" after Finish while nothing connected.
+
+## December burn-down, second final re-audit
+
+Scope: b6c3dc8 (FC-1 fixed), four reviewers over the same areas as the first final re-audit, with
+the full suites (Go 1082 passed, 5 skipped, -race; Python 600 OK, 17 skipped; relay 10/10; install
+dry run) and FC-1's repro passing. **No Critical, no High, no Medium**: the burn-down's stop
+condition is met.
+
+### Left as they are (Low), second final re-audit
+
+- The refused-password note still compares file times: with the clock behind the last sign-in, each
+  core start sends the refused password once more.
+- Any web page can set the Linux desktop query on /status.json, flipping the "restart Chrome" hint
+  for up to 3 s.
+- The Mac guard's log is only trimmed at its start (no command known that keeps failing).
+- Windows programs that read the rule through Windows' own networking cannot reach university
+  websites; a built-in Windows VPN or dial-up connection uses its own proxy settings.
+- A failed code setup in Settings makes sync rounds fail until a sign-in code is set up.
+- The back arrow in Settings keeps an account change the university refused (the screen says so).

@@ -106,11 +106,21 @@ HKDF-SHA256 of `shared secret || ephemeral public key || recipient public key` w
 `uni-vpn device box`. A device that finds itself in `moved` switches to `R'`; one that does not
 turns syncing off. Its settings stay.
 
-The public keys come from the group document, which every device of the group can write. So
-removing shuts out a device that runs uni-vpn as it is, not one changed to keep access: before
-its removal it could have put a public key of its own under another device's id. Against that,
-turn syncing off on every device (Remove on its own row) and link them again, which starts a
-group with a key nobody else has, and change the password, which every device had.
+The public keys come from the group document, which every device of the group can write, so a
+device trusts a `device/<id>` row only when that device wrote it itself (`d` is `<id>`; a
+`null` of a removal may come from any device). `sync.json` keeps under `"devices"` each id's
+public key (with name and platform) the first time such a row is seen, and a row with another
+key under that id is not taken; the list and the sealed keys use the pinned keys. A device
+whose own row was written by another device writes it again, whatever its time. `d` alone
+protects nothing: it is a plain field, and any device of the group can write a row with another
+device's id as `d`. What protects is the pinned key. Versions
+before did not check this: a device being removed could put a public key of its own under
+another device's id, and a removal made on such a version still seals for the keys in the rows.
+What this does not catch: a key planted before a device first saw the real one (a device that
+joins later, or after `sync.json` was lost), and an extra row for an id of its own, which
+looks like a device just linked and gets a sealed key like one. Against that, turn syncing off
+on every device (Remove on its own row) and link them again, which starts a group with a key
+nobody else has, and change the password, which every device had.
 
 ## Pairing
 

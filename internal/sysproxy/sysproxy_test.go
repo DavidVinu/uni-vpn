@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,7 +129,7 @@ func TestLinuxApplySetsAutoModeAndURL(t *testing.T) {
 }
 
 func TestLinuxRestorePutsPreviousValuesBack(t *testing.T) {
-	r := &runner{}
+	r := &runner{answers: gsettings("auto", "http://127.0.0.1:1081/proxy.pac?v=1")}
 	if err := gnome(r.run).Restore(&Snapshot{GNOME: &GNOME{Mode: "none"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +207,8 @@ func TestLinuxFailedGsettingsSetIsReported(t *testing.T) {
 	if got, err := s.Install(1081, backup); got != "failed" || err != nil {
 		t.Fatal(got, err)
 	}
-	if got, err := s.Uninstall(backup); got != "failed" || err != nil {
+	r = &runner{answers: append(gsettings("auto", "http://127.0.0.1:1081/proxy.pac?v=1"), answer{"gsettings set", 1, ""})}
+	if got, err := gnome(r.run).Uninstall(backup); got != "failed" || err != nil {
 		t.Fatal(got, err)
 	}
 	if !exists(backup) {
@@ -218,7 +220,7 @@ func TestLinuxKDEBackupIsRestoredOutsideTheKDESession(t *testing.T) {
 	// Uninstall over SSH: XDG_CURRENT_DESKTOP is not KDE, kwriteconfig must still run.
 	backup := tempBackup(t, "proxy-backup.json")
 	os.WriteFile(backup, []byte(`{"kde": {"type": "0", "url": ""}}`), 0o600)
-	r := &runner{}
+	r := &runner{answers: kdeOurs()}
 	s := system("linux", r.run, map[string]string{"XDG_CURRENT_DESKTOP": ""})
 	s.FindBinary = func(name string) string { return "/usr/bin/" + name }
 	if got, err := s.Uninstall(backup); got != "restored" || err != nil {
@@ -257,7 +259,7 @@ func TestLinuxInstallBacksUpThenAppliesAndUninstallRestores(t *testing.T) {
 	if !r.called("gsettings", "set", "org.gnome.system.proxy", "mode", "auto") {
 		t.Fatal(r.calls)
 	}
-	r2 := &runner{}
+	r2 := &runner{answers: gsettings("auto", "http://127.0.0.1:1081/proxy.pac?v=1")}
 	if got, err := gnome(r2.run).Uninstall(backup); got != "restored" || err != nil {
 		t.Fatal(got, err)
 	}
@@ -282,8 +284,21 @@ func TestLinuxInstallKeepsExistingBackupWhenRerun(t *testing.T) {
 
 func TestLinuxInstallReportsForeignProxy(t *testing.T) {
 	backup := tempBackup(t, "proxy-backup.json")
-	r := &runner{answers: gsettings("manual", "")}
+	r := &runner{answers: gsettings("auto", "http://corp/wpad.dat")}
 	if got, _ := gnome(r.run).Install(1081, backup); got != "replaced" {
+		t.Fatal(got)
+	}
+	if got := readBackup(t, backup); got != `{"mode": "auto", "url": "http://corp/wpad.dat"}` {
+		t.Fatal(got)
+	}
+}
+
+// A manual proxy is not replaced: our rule passes everything else to it, and the backup knows
+// it was in use.
+func TestLinuxInstallReportsManualProxy(t *testing.T) {
+	backup := tempBackup(t, "proxy-backup.json")
+	r := &runner{answers: gsettings("manual", "")}
+	if got, _ := gnome(r.run).Install(1081, backup); got != "manual" {
 		t.Fatal(got)
 	}
 	if got := readBackup(t, backup); got != `{"mode": "manual", "url": ""}` {
@@ -496,10 +511,33 @@ func TestMacUninstallKeepsAnAddressThatWasOff(t *testing.T) {
 }
 
 func TestMacRestorePutsOldURLBack(t *testing.T) {
-	r := &runner{answers: macAnswers()}
+	r := &runner{answers: []answer{macAnswers()[0],
+		{"networksetup -getautoproxyurl Wi-Fi", 0, "URL: http://127.0.0.1:1081/proxy.pac?v=7\nEnabled: No\n"}}}
 	mac(r).Restore(&Snapshot{Mac: &Mac{Services: []Service{{Name: "Wi-Fi", URL: "http://old/p.pac", Enabled: true}}}})
 	if !r.called("networksetup", "-setautoproxyurl", "Wi-Fi", "http://old/p.pac") {
 		t.Fatal(r.calls)
+	}
+}
+
+// VB-2: a PAC the user chose on a service after the install stays, also where the backup has
+// another one, guarded and not. None chosen since stays too.
+func TestMacUninstallKeepsALaterPAC(t *testing.T) {
+	for _, now := range []string{"URL: http://wpad.corp/proxy.pac\nEnabled: Yes\n", "URL: (null)\nEnabled: No\n"} {
+		for _, guarded := range []bool{false, true} {
+			r := &runner{answers: []answer{
+				{"networksetup -listallnetworkservices", 0, "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n"},
+				{"networksetup -getautoproxyurl Wi-Fi", 0, now},
+			}}
+			backup := tempBackup(t, "b.json")
+			os.WriteFile(backup, []byte(`{"services": {"Wi-Fi": {"url": "http://wpad.corp/proxy.pac", "enabled": false}}}`), 0o600)
+			s := mac(r)
+			if guarded {
+				s.Guard = (&fakeGuard{answer: "off"}).ask
+			}
+			if got, _ := s.Uninstall(backup); got != "restored" || len(changes(r)) != 0 {
+				t.Errorf("guarded=%v, %q: %s %v", guarded, now, got, changes(r))
+			}
+		}
 	}
 }
 
@@ -578,6 +616,15 @@ func kdeAnswers() []answer {
 	}
 }
 
+// kdeOurs: kioslaverc has our rule.
+func kdeOurs() []answer {
+	return []answer{
+		{"gsettings get", 1, ""},
+		{"/usr/bin/kreadconfig6 --file kioslaverc --group Proxy Settings --key ProxyType", 0, "2\n"},
+		{"/usr/bin/kreadconfig6 --file kioslaverc --group Proxy Settings --key Proxy Config Script", 0, "http://127.0.0.1:1081/proxy.pac?v=1\n"},
+	}
+}
+
 func kde(r *runner) *System {
 	s := system("linux", r.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
 	s.FindBinary = func(name string) string { return "/usr/bin/" + name }
@@ -600,7 +647,7 @@ func TestKDEInstallWritesKioslavercAndUninstallRestores(t *testing.T) {
 		!r.called(append(write[:len(write):len(write)], "Proxy Config Script", "http://127.0.0.1:1081/proxy.pac?v=100")...) {
 		t.Fatal(r.calls)
 	}
-	r2 := &runner{answers: kdeAnswers()}
+	r2 := &runner{answers: kdeOurs()}
 	if got, _ := kde(r2).Uninstall(backup); got != "restored" {
 		t.Fatal(got)
 	}
@@ -838,7 +885,7 @@ func TestBackupThatIsNotAnObjectCountsAsUnset(t *testing.T) {
 func TestBackupWithKDENullRestoresTheRest(t *testing.T) {
 	backup := tempBackup(t, "proxy-backup.json")
 	os.WriteFile(backup, []byte(`{"mode": "none", "url": "", "kde": null}`), 0o600)
-	r := &runner{}
+	r := &runner{answers: gsettings("auto", "http://127.0.0.1:1081/proxy.pac?v=1")}
 	s := gnome(r.run)
 	s.FindBinary = func(name string) string { return "/usr/bin/" + name }
 	if got, err := s.Uninstall(backup); got != "restored" || err != nil {
@@ -955,6 +1002,31 @@ func TestMacCoverGivesNewServicesTheRule(t *testing.T) {
 	}
 }
 
+// UC-1: another tool's address switched off (Clash Verge Rev leaves its own so) is not in use:
+// the service gets our rule, a new one backed up with that address first. An enabled one stays.
+func TestMacCoverReplacesAnAddressSwitchedOff(t *testing.T) {
+	backup := tempBackup(t, "b.json")
+	os.WriteFile(backup, []byte(`{"services": {"Wi-Fi": {"url": "", "enabled": false}, "Ethernet": {"url": "", "enabled": false}}}`), 0o600)
+	ours := "http://127.0.0.1:1081/proxy.pac?v=7"
+	clash := "http://127.0.0.1:33331/commands/pac"
+	r := &runner{answers: []answer{
+		{"networksetup -listallnetworkservices", 0, "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\nEthernet\niPhone USB\nWork\n"},
+		{"networksetup -getautoproxyurl Wi-Fi", 0, "URL: " + clash + "\nEnabled: No\n"},
+		{"networksetup -getautoproxyurl Ethernet", 0, "URL: " + ours + "\nEnabled: Yes\n"},
+		{"networksetup -getautoproxyurl iPhone USB", 0, "URL: " + clash + "\nEnabled: No\n"},
+		{"networksetup -getautoproxyurl Work", 0, "URL: http://corp/wpad.dat\nEnabled: Yes\n"},
+	}}
+	mac(r).Cover(1081, backup)
+	if !r.called("networksetup", "-setautoproxyurl", "Wi-Fi", ours) || !r.called("networksetup", "-setautoproxyurl", "iPhone USB", ours) ||
+		r.called("networksetup", "-setautoproxyurl", "Work", ours) {
+		t.Fatal(r.calls)
+	}
+	if got := readBackup(t, backup); !strings.Contains(got, `"iPhone USB": {"url": "`+clash+`", "enabled": false}`) ||
+		!strings.Contains(got, `"Wi-Fi": {"url": "", "enabled": false}`) || strings.Contains(got, "Work") {
+		t.Fatal(got)
+	}
+}
+
 // Repair or the installer again sets our rule on every service: services added since the
 // first install are backed up too (off where they already had our rule), so uninstalling
 // restores them as well.
@@ -1053,5 +1125,708 @@ func TestMacRestoreLeavesWhatIsAsTheBackupHasIt(t *testing.T) {
 	saved := &Snapshot{Mac: &Mac{Services: []Service{{Name: "Wi-Fi"}, {Name: "USB LAN", URL: "http://wpad.example/proxy.pac"}}}}
 	if err := standardMac(r, e).Restore(saved); err != nil || len(e.cmds) != 0 || len(changes(r)) != 0 {
 		t.Fatal(err, e.cmds, changes(r))
+	}
+}
+
+// The Windows package puts the rule on at every start: a setting the user chose after the
+// first time stays, an empty one (withdrawn while another account held the port) does not.
+func TestWindowsInstallOnceKeepsALaterSetting(t *testing.T) {
+	reg := &registry{}
+	s := windowsSystem(reg)
+	backup := tempBackup(t, "backup.json")
+	if got, _ := s.InstallOnce(1081, backup, false); got != "ok" {
+		t.Fatal(got)
+	}
+	reg.url = "http://corp/wpad.dat"
+	if got, _ := s.InstallOnce(1081, backup, false); got != "kept" || reg.url != "http://corp/wpad.dat" {
+		t.Fatal(got, reg.url)
+	}
+	reg.url = ""
+	if got, _ := s.InstallOnce(1081, backup, false); got != "ok" || !IsOurs(reg.url, 1081) {
+		t.Fatal(got, reg.url)
+	}
+}
+
+func TestWindowsInstallOnceReplacesAForeignSettingTheFirstTime(t *testing.T) {
+	reg := &registry{url: "http://corp/wpad.dat"}
+	s := windowsSystem(reg)
+	backup := tempBackup(t, "backup.json")
+	if got, _ := s.InstallOnce(1081, backup, false); got != "replaced" || !IsOurs(reg.url, 1081) {
+		t.Fatal(got, reg.url)
+	}
+}
+
+// settings keeps gsettings' keys and kioslaverc's as the tools would.
+type settings struct{ keys map[string]string }
+
+func (g *settings) run(args []string, _ time.Duration) (Result, error) {
+	switch {
+	case len(args) >= 4 && args[0] == "gsettings":
+		key := args[2] + " " + args[3]
+		if args[1] == "set" {
+			g.keys[key] = "'" + args[4] + "'"
+			return Result{}, nil
+		}
+		if v, ok := g.keys[key]; ok {
+			return Result{Stdout: v + "\n"}, nil
+		}
+		return Result{Stdout: "''\n"}, nil
+	case len(args) >= 7 && strings.Contains(args[0], "kreadconfig"):
+		return Result{Stdout: g.keys["kde "+args[6]] + "\n"}, nil
+	case len(args) >= 8 && strings.Contains(args[0], "kwriteconfig"):
+		g.keys["kde "+args[6]] = args[7]
+	}
+	return Result{}, nil
+}
+
+func (g *settings) gnome() string {
+	return g.keys["org.gnome.system.proxy mode"] + " " + g.keys["org.gnome.system.proxy autoconfig-url"]
+}
+
+func (g *settings) kde() string {
+	return g.keys["kde ProxyType"] + " " + g.keys["kde Proxy Config Script"]
+}
+
+// UD-1: installed while there was no proxy; later the user chose one of their own (a manual
+// server, the company's PAC, none at all), which replaced our rule. Uninstalling keeps it.
+func TestLinuxUninstallKeepsALaterChoice(t *testing.T) {
+	for _, later := range []map[string]string{
+		{"org.gnome.system.proxy mode": "'manual'"},
+		{"org.gnome.system.proxy mode": "'auto'", "org.gnome.system.proxy autoconfig-url": "'http://wpad.corp/proxy.pac'"},
+	} {
+		g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'none'"}}
+		backup := tempBackup(t, "b.json")
+		if r, _ := gnome(g.run).Install(1081, backup); r != "ok" {
+			t.Fatal(r)
+		}
+		for k, v := range later {
+			g.keys[k] = v
+		}
+		mode, url := g.keys["org.gnome.system.proxy mode"], later["org.gnome.system.proxy autoconfig-url"]
+		if url == "" {
+			url = "''" // our address switched off is not kept
+		}
+		if r, _ := gnome(g.run).Uninstall(backup); r != "restored" || g.gnome() != mode+" "+url || exists(backup) {
+			t.Fatal(r, g.gnome(), exists(backup))
+		}
+	}
+	// KDE: another PAC chosen since stays.
+	g := &settings{keys: map[string]string{"kde ProxyType": "0", "org.gnome.system.proxy mode": "'none'"}}
+	s := system("linux", g.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	s.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	backup := tempBackup(t, "b.json")
+	if r, _ := s.Install(1081, backup); r != "ok" || !strings.HasPrefix(g.kde(), "2 http://127.0.0.1:1081/") {
+		t.Fatal(r, g.kde())
+	}
+	g.keys["kde ProxyType"], g.keys["kde Proxy Config Script"] = "2", "http://wpad.corp/proxy.pac"
+	if r, _ := s.Uninstall(backup); r != "restored" || g.kde() != "2 http://wpad.corp/proxy.pac" {
+		t.Fatal(r, g.kde())
+	}
+}
+
+// Still our rule at the uninstall: the backup comes back. Our address left in the setting
+// switched off (a withdraw by an older version) is replaced by the backup's.
+func TestLinuxUninstallPutsBackWhileTheRuleIsOurs(t *testing.T) {
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'", "org.gnome.system.proxy autoconfig-url": "'http://wpad.corp/proxy.pac'"}}
+	backup := tempBackup(t, "b.json")
+	gnome(g.run).Install(1081, backup)
+	if r, _ := gnome(g.run).Uninstall(backup); r != "restored" || g.gnome() != "'auto' 'http://wpad.corp/proxy.pac'" {
+		t.Fatal(r, g.gnome())
+	}
+	gnome(g.run).Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	if r, _ := gnome(g.run).Uninstall(backup); r != "restored" || g.gnome() != "'none' 'http://wpad.corp/proxy.pac'" {
+		t.Fatal(r, g.gnome())
+	}
+}
+
+// UD-2: a manual proxy set after the install, then the rule installed again (Repair, setup
+// again): the backup is the user's latest choice, so the rule passes everything else to it,
+// and uninstalling keeps it.
+func TestLinuxInstallAgainBacksUpALaterChoice(t *testing.T) {
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'none'"}}
+	backup := tempBackup(t, "b.json")
+	gnome(g.run).Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'manual'"
+	g.keys["org.gnome.system.proxy.http host"] = "'127.0.0.1'"
+	g.keys["org.gnome.system.proxy.http port"] = "7890"
+	if r, _ := gnome(g.run).Install(1081, backup); r != "manual" || gnome(g.run).Manual(backup) == nil {
+		t.Fatal(r, readBackup(t, backup))
+	}
+	// Our address stays out of the backup; our rule again changes nothing.
+	if got := readBackup(t, backup); got != `{"mode": "manual", "url": ""}` {
+		t.Fatal(got)
+	}
+	gnome(g.run).Install(1081, backup)
+	if got := readBackup(t, backup); got != `{"mode": "manual", "url": ""}` {
+		t.Fatal(got)
+	}
+	s := gnome(g.run)
+	s.Listening = func(string) bool { return true } // the proxy app runs
+	if r, _ := s.Uninstall(backup); r != "restored" || g.keys["org.gnome.system.proxy mode"] != "'manual'" {
+		t.Fatal(r, g.gnome())
+	}
+}
+
+// UD-L2: while another account holds the port, the setting our rule replaced comes back as it
+// was: another PAC, KDE's automatic detection. Installing again puts ours on, and the
+// backup still has it.
+func TestLinuxWithdrawPutsBackWhatTheRuleReplaced(t *testing.T) {
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'", "org.gnome.system.proxy autoconfig-url": "'http://wpad.corp/proxy.pac'"}}
+	backup := tempBackup(t, "b.json")
+	gnome(g.run).Install(1081, backup)
+	if !gnome(g.run).withdraw(1081, backup) || g.gnome() != "'auto' 'http://wpad.corp/proxy.pac'" {
+		t.Fatal(g.gnome())
+	}
+	gnome(g.run).Install(1081, backup)
+	if gnome(g.run).State(1081) != "ok" || readBackup(t, backup) != `{"mode": "auto", "url": "http://wpad.corp/proxy.pac"}` {
+		t.Fatal(g.gnome(), readBackup(t, backup))
+	}
+	k := &settings{keys: map[string]string{"kde ProxyType": "3", "org.gnome.system.proxy mode": "'none'"}}
+	s := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	s.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	backup = tempBackup(t, "k.json")
+	s.Install(1081, backup)
+	if !s.withdraw(1081, backup) || k.keys["kde ProxyType"] != "3" {
+		t.Fatal(k.kde())
+	}
+}
+
+// UB-3 and UD-1 on Windows: a rule of ours already on at the first install is not backed up
+// as the user's, and another rule the user chose since stays at the uninstall.
+func TestWindowsBackupAndUninstallLeaveOurRuleOutAndALaterOneIn(t *testing.T) {
+	reg := &registry{url: PacURLVersion(1081, 1765000000)}
+	s := windowsSystem(reg)
+	backup := tempBackup(t, "backup.json")
+	s.Install(1081, backup)
+	if got := readBackup(t, backup); got != `{"windows": {"url": ""}}` {
+		t.Fatal(got)
+	}
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "" {
+		t.Fatal(r, reg.url)
+	}
+	os.WriteFile(backup, []byte(`{"windows": {"url": "http://old/wpad.dat"}}`), 0o600)
+	reg.url = "http://wpad.corp/proxy.pac"
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://wpad.corp/proxy.pac" || exists(backup) {
+		t.Fatal(r, reg.url)
+	}
+	// VB-3: none chosen since (the company's PAC was on before the install) stays.
+	os.WriteFile(backup, []byte(`{"windows": {"url": "http://old/wpad.dat"}}`), 0o600)
+	reg.url = ""
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "" {
+		t.Fatal(r, reg.url)
+	}
+	// Withdrawn (another account held the port): the backup comes back.
+	os.WriteFile(backup, []byte(`{"windows": {"url": "http://old/wpad.dat"}}`), 0o600)
+	s.Withdrawn = true
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://old/wpad.dat" {
+		t.Fatal(r, reg.url)
+	}
+}
+
+// VB-1: Clash Verge Rev on Linux, at each of its starts with its own switch off, sets GNOME's
+// mode 'none' with its own address (KDE: ProxyType 0). Cover puts our rule back. The user's own
+// "Disabled" leaves our address in the setting and stays.
+func TestLinuxCoverPutsTheRuleBackAfterAnotherToolSwitchedItOff(t *testing.T) {
+	clash := "http://127.0.0.1:33331/commands/pac"
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'none'"}}
+	backup := tempBackup(t, "b.json")
+	s := gnome(g.run)
+	if r, _ := s.Install(1081, backup); r != "ok" {
+		t.Fatal(r, g.gnome())
+	}
+	ours := g.keys["org.gnome.system.proxy autoconfig-url"]
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	s.Cover(1081, backup)
+	if g.gnome() != "'none' "+ours {
+		t.Fatal("the user's Disabled was not kept:", g.gnome())
+	}
+	g.keys["org.gnome.system.proxy autoconfig-url"] = "'" + clash + "'"
+	s.Cover(1081, backup)
+	if st := s.State(1081); st != "ok" {
+		t.Errorf("GNOME: State %q, %s", st, g.gnome())
+	}
+	// Not installed: nothing is set.
+	g.keys["org.gnome.system.proxy mode"], g.keys["org.gnome.system.proxy autoconfig-url"] = "'none'", "'"+clash+"'"
+	gnome(g.run).Cover(1081, tempBackup(t, "none.json"))
+	if g.gnome() != "'none' '"+clash+"'" {
+		t.Fatal("set without an install:", g.gnome())
+	}
+
+	k := &settings{keys: map[string]string{"kde ProxyType": "0", "org.gnome.system.proxy mode": "'none'"}}
+	ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	backup = tempBackup(t, "k.json")
+	if r, _ := ks.Install(1081, backup); r != "ok" {
+		t.Fatal(r, k.kde())
+	}
+	k.keys["kde ProxyType"] = "0"
+	ks.Cover(1081, backup)
+	if k.keys["kde ProxyType"] != "0" {
+		t.Fatal("the user's Disabled was not kept:", k.kde())
+	}
+	k.keys["kde Proxy Config Script"] = clash
+	k.keys["org.gnome.system.proxy mode"] = "'none'"
+	ks.Cover(1081, backup)
+	if st := ks.State(1081); st != "ok" {
+		t.Errorf("KDE: State %q, %s", st, k.kde())
+	}
+}
+
+// VB-5: the user switched the rule off long before another account held the port. Taking our
+// lines out of the session files (on KDE: GNOME's copy of the rule) does not count as switching
+// the rule off, so portHeld drops the marker and reinstating keeps the user's choice.
+func TestLinuxWithdrawDoesNotCountTheSessionLines(t *testing.T) {
+	home := t.TempDir()
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'none'"}}
+	s := system("linux", g.run, map[string]string{"XDG_CURRENT_DESKTOP": "ubuntu:GNOME", "HOME": home})
+	backup := tempBackup(t, "b.json")
+	s.Install(1081, backup)
+	// GNOME Settings > Network > Proxy: "Disabled" (or a manual server, or the company's PAC).
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	// Weeks later: another account's uni-vpn holds 1081 at this account's login.
+	if s.withdraw(1081, backup) {
+		// portHeld keeps the marker; once the port is free reinstateRule runs Install.
+		s.Install(1081, backup)
+	}
+	if mode := g.keys["org.gnome.system.proxy mode"]; mode != "'none'" {
+		t.Errorf("the user's 'Disabled' became %s %s", mode, g.keys["org.gnome.system.proxy autoconfig-url"])
+	}
+	k := &settings{keys: map[string]string{"kde ProxyType": "0", "org.gnome.system.proxy mode": "'none'"}}
+	ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE", "HOME": home})
+	ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	ks.Install(1081, backup)
+	k.keys["kde ProxyType"] = "0"
+	if ks.withdraw(1081, backup) {
+		t.Errorf("KDE: GNOME's copy counted, %s", k.gnome())
+	}
+}
+
+// VB-4: a core from before round 5 withdrew the rule with mode 'none' over the company's PAC.
+// After the update the core reinstates it (withdrawn): that 'none' is not the user's choice, so
+// the backup keeps the company's PAC for the next withdraw and the uninstall.
+func TestLinuxReinstateKeepsTheBackup(t *testing.T) {
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'",
+		"org.gnome.system.proxy autoconfig-url": "'http://wpad.corp/proxy.pac'"}}
+	backup := tempBackup(t, "b.json")
+	gnome(g.run).Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	s := gnome(g.run)
+	s.Withdrawn = true
+	if r, _ := s.Install(1081, backup); r != "ok" || s.State(1081) != "ok" {
+		t.Fatal(r, g.gnome())
+	}
+	if got := readBackup(t, backup); !strings.Contains(got, "wpad.corp") {
+		t.Errorf("backup lost the company PAC: %s", got)
+	}
+	gnome(g.run).Uninstall(backup)
+	if g.gnome() != "'auto' 'http://wpad.corp/proxy.pac'" {
+		t.Errorf("after uninstall: %s", g.gnome())
+	}
+	// A manual proxy the user set meanwhile is their latest choice still.
+	gnome(g.run).Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'manual'"
+	s.Install(1081, backup)
+	if got := readBackup(t, backup); !strings.Contains(got, `"manual"`) {
+		t.Errorf("the manual proxy is not backed up: %s", got)
+	}
+}
+
+// Cover's reinstall after another tool's "off" keeps the user's own setting in the backup.
+func TestLinuxCoverKeepsTheBackup(t *testing.T) {
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'",
+		"org.gnome.system.proxy autoconfig-url": "'http://wpad.corp/proxy.pac'"}}
+	backup := tempBackup(t, "b.json")
+	s := gnome(g.run)
+	s.Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	g.keys["org.gnome.system.proxy autoconfig-url"] = "'http://127.0.0.1:33331/commands/pac'"
+	s.Cover(1081, backup)
+	if got := readBackup(t, backup); !strings.Contains(got, "wpad.corp") || s.State(1081) != "ok" {
+		t.Errorf("backup %s, %s", got, g.gnome())
+	}
+}
+
+// WC-3: Clash Verge Rev deletes AutoConfigURL at each of its starts. Cover puts our rule back
+// while installed, not while withdrawn (another account holds the port), and leaves another
+// rule alone.
+func TestWindowsCoverPutsTheRuleBackAfterAnotherToolDeletedIt(t *testing.T) {
+	reg := &registry{}
+	s := windowsSystem(reg)
+	backup := tempBackup(t, "backup.json")
+	s.Install(1081, backup)
+	reg.url = ""
+	s.Withdrawn = true
+	s.Cover(1081, backup)
+	if reg.url != "" {
+		t.Fatal("withdrawn:", reg.url)
+	}
+	s.Withdrawn = false
+	reg.notified = nil
+	s.Cover(1081, backup)
+	if !IsOurs(reg.url, 1081) || len(reg.notified) != 1 {
+		t.Fatal(reg.url, reg.notified)
+	}
+	reg.url = "http://wpad.corp/proxy.pac"
+	s.Cover(1081, backup)
+	if reg.url != "http://wpad.corp/proxy.pac" {
+		t.Fatal("another rule:", reg.url)
+	}
+	// Not installed: nothing.
+	reg.url = ""
+	s.Cover(1081, tempBackup(t, "none.json"))
+	if reg.url != "" {
+		t.Fatal("not installed:", reg.url)
+	}
+}
+
+// WC-1: Clash Verge Rev's system proxy was on at the install (manual, 127.0.0.1:7897); Clash
+// is gone at the uninstall. A manual proxy at this computer that nothing serves is not put
+// back: the browsers would have no internet. One that answers is.
+func TestLinuxUninstallDoesNotPutBackADeadLocalProxy(t *testing.T) {
+	for _, alive := range []bool{false, true} {
+		g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'manual'",
+			"org.gnome.system.proxy.http host": "'127.0.0.1'", "org.gnome.system.proxy.http port": "7897"}}
+		backup := tempBackup(t, "b.json")
+		s := gnome(g.run)
+		var asked []string
+		s.Listening = func(addr string) bool { asked = append(asked, addr); return alive }
+		s.Install(1081, backup)
+		s.Uninstall(backup)
+		want := "'none'"
+		if alive {
+			want = "'manual'"
+		}
+		if mode := g.keys["org.gnome.system.proxy mode"]; mode != want || !slices.Contains(asked, "127.0.0.1:7897") {
+			t.Errorf("GNOME alive=%v: %s, asked %v", alive, mode, asked)
+		}
+
+		k := &settings{keys: map[string]string{"kde ProxyType": "1", "kde httpProxy": "http://127.0.0.1 7897", "org.gnome.system.proxy mode": "'none'"}}
+		ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+		ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+		ks.Listening = func(string) bool { return alive }
+		backup = tempBackup(t, "k.json")
+		ks.Install(1081, backup)
+		ks.Uninstall(backup)
+		want = "0"
+		if alive {
+			want = "1"
+		}
+		if typ := k.keys["kde ProxyType"]; typ != want {
+			t.Errorf("KDE alive=%v: %s", alive, typ)
+		}
+		// Withdraw does not put it back either.
+		k.keys["kde ProxyType"] = "1"
+		ks.Install(1081, backup)
+		ks.withdraw(1081, backup)
+		if typ := k.keys["kde ProxyType"]; typ != want {
+			t.Errorf("KDE withdraw alive=%v: %s", alive, typ)
+		}
+	}
+	// A company proxy is not asked about: it is put back as it was.
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'manual'",
+		"org.gnome.system.proxy.http host": "'proxy.corp'", "org.gnome.system.proxy.http port": "3128"}}
+	backup := tempBackup(t, "c.json")
+	s := gnome(g.run)
+	s.Listening = func(addr string) bool { t.Error("asked about", addr); return false }
+	s.Install(1081, backup)
+	s.withdraw(1081, backup)
+	s.Install(1081, backup)
+	s.Uninstall(backup)
+	if mode := g.keys["org.gnome.system.proxy mode"]; mode != "'manual'" {
+		t.Error("company proxy:", mode)
+	}
+}
+
+// WC-2: uninstalled while a withdraw from before round 5 is in place (mode 'none' with our
+// address): that 'none' is the withdraw's, so the backup comes back.
+func TestLinuxUninstallWhileWithdrawnPutsTheBackupBack(t *testing.T) {
+	corp := "http://wpad.corp/proxy.pac"
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'", "org.gnome.system.proxy autoconfig-url": "'" + corp + "'"}}
+	backup := tempBackup(t, "b.json")
+	s := gnome(g.run)
+	s.Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	s.Withdrawn = true
+	if r, _ := s.Uninstall(backup); r != "restored" || g.gnome() != "'auto' '"+corp+"'" {
+		t.Error("GNOME:", r, g.gnome())
+	}
+
+	k := &settings{keys: map[string]string{"kde ProxyType": "3", "org.gnome.system.proxy mode": "'none'"}}
+	ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	backup = tempBackup(t, "k.json")
+	ks.Install(1081, backup)
+	k.keys["kde ProxyType"] = "0"
+	ks.Withdrawn = true
+	if r, _ := ks.Uninstall(backup); r != "restored" || k.keys["kde ProxyType"] != "3" {
+		t.Error("KDE:", r, k.kde())
+	}
+}
+
+// WC-4, WA-L1: the user's own company PAC switched to Disabled (GNOME and KDE keep its address)
+// is the user's choice: Cover leaves it, and uninstalling does not switch it on again. Only
+// another local tool's address switched off (Clash Verge Rev's at 127.0.0.1) gets ours.
+func TestLinuxCoverLeavesTheUsersDisabledCompanyPAC(t *testing.T) {
+	corp := "http://wpad.corp.example/proxy.pac"
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'", "org.gnome.system.proxy autoconfig-url": "'" + corp + "'"}}
+	backup := tempBackup(t, "b.json")
+	s := gnome(g.run)
+	s.Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"], g.keys["org.gnome.system.proxy autoconfig-url"] = "'none'", "'"+corp+"'"
+	s.Cover(1081, backup)
+	if g.gnome() != "'none' '"+corp+"'" {
+		t.Fatal("GNOME: the user's Disabled became", g.gnome())
+	}
+	// Repair records it as the user's latest choice.
+	s.Install(1081, backup)
+	s.Uninstall(backup)
+	if g.gnome() != "'none' '"+corp+"'" {
+		t.Error("GNOME: after Repair and uninstall", g.gnome())
+	}
+
+	k := &settings{keys: map[string]string{"kde ProxyType": "0", "org.gnome.system.proxy mode": "'none'"}}
+	ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	backup = tempBackup(t, "k.json")
+	ks.Install(1081, backup)
+	k.keys["kde ProxyType"], k.keys["kde Proxy Config Script"] = "0", corp
+	ks.Cover(1081, backup)
+	if k.kde() != "0 "+corp {
+		t.Fatal("KDE: the user's Disabled became", k.kde())
+	}
+}
+
+// WC-4 on macOS: a company PAC switched off on a known service stays off; Clash Verge Rev's
+// address switched off gets ours.
+func TestMacCoverLeavesACompanyPACSwitchedOff(t *testing.T) {
+	backup := tempBackup(t, "b.json")
+	os.WriteFile(backup, []byte(`{"services": {"Wi-Fi": {"url": "", "enabled": false}, "Ethernet": {"url": "", "enabled": false}, "Work": {"url": "", "enabled": false}}}`), 0o600)
+	ours := "http://127.0.0.1:1081/proxy.pac?v=7"
+	r := &runner{answers: []answer{
+		{"networksetup -listallnetworkservices", 0, "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\nEthernet\nWork\nNew\n"},
+		{"networksetup -getautoproxyurl Wi-Fi", 0, "URL: http://wpad.corp/proxy.pac\nEnabled: No\n"},
+		{"networksetup -getautoproxyurl Ethernet", 0, "URL: " + ours + "\nEnabled: Yes\n"},
+		{"networksetup -getautoproxyurl Work", 0, "URL: http://localhost:33331/commands/pac\nEnabled: No\n"},
+		{"networksetup -getautoproxyurl New", 0, "URL: http://wpad.corp/proxy.pac\nEnabled: No\n"},
+	}}
+	mac(r).Cover(1081, backup)
+	if r.called("networksetup", "-setautoproxyurl", "Wi-Fi", ours) || r.called("networksetup", "-setautoproxyurl", "New", ours) ||
+		!r.called("networksetup", "-setautoproxyurl", "Work", ours) {
+		t.Fatal(r.calls)
+	}
+}
+
+// WC-5: on a Mac without the guard, the user switched the proxy configuration off after the
+// install (our address stays, off): uninstalling puts the backup's PAC back switched off.
+func TestMacUninstallKeepsTheUsersOff(t *testing.T) {
+	r := &runner{answers: []answer{
+		{"networksetup -listallnetworkservices", 0, "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n"},
+		{"networksetup -getautoproxyurl Wi-Fi", 0, "URL: http://127.0.0.1:1081/proxy.pac?v=7\nEnabled: No\n"},
+	}}
+	backup := tempBackup(t, "b.json")
+	os.WriteFile(backup, []byte(`{"services": {"Wi-Fi": {"url": "http://wpad.corp/proxy.pac", "enabled": true}}}`), 0o600)
+	if got, _ := mac(r).Uninstall(backup); got != "restored" || !r.called("networksetup", "-setautoproxyurl", "Wi-Fi", "http://wpad.corp/proxy.pac") ||
+		!r.called("networksetup", "-setautoproxystate", "Wi-Fi", "off") {
+		t.Fatal(got, r.calls)
+	}
+	// Withdrawn: the off is the withdraw's, the PAC comes back on.
+	r.calls = nil
+	os.WriteFile(backup, []byte(`{"services": {"Wi-Fi": {"url": "http://wpad.corp/proxy.pac", "enabled": true}}}`), 0o600)
+	s := mac(r)
+	s.Withdrawn = true
+	if got, _ := s.Uninstall(backup); got != "restored" || r.called("networksetup", "-setautoproxystate", "Wi-Fi", "off") {
+		t.Fatal(got, r.calls)
+	}
+}
+
+// XA-3: 0.0.0.0, [::] and 127.1 are this computer too.
+func TestOtherLocalCountsEveryFormOfThisComputer(t *testing.T) {
+	for u, want := range map[string]bool{
+		"http://127.0.0.1:33331/commands/pac": true, "http://localhost:33331/commands/pac": true,
+		"http://[::1]:33331/pac": true, "http://0.0.0.0:33331/commands/pac": true, "http://[::]:33331/pac": true,
+		"http://127.1:33331/pac": true, "http://127.0.1:33331/pac": true, "http://127.5.0.9:1/x": true,
+		"http://192.168.1.5:33331/commands/pac": false, "http://wpad.corp/proxy.pac": false, "http://128.1:1/x": false,
+		"http://127.1.example.com/x": false, "file:///home/u/proxy.pac": false, "http://127.0.0.1:1081/proxy.pac?v=5": false,
+	} {
+		if OtherLocal(u) != want {
+			t.Errorf("%s: OtherLocal %v", u, !want)
+		}
+	}
+	// A dead manual proxy at 0.0.0.0 is not put back; it is asked at the address dialled.
+	for host, dial := range map[string]string{"0.0.0.0": "0.0.0.0:7897", "127.1": "127.0.0.1:7897"} {
+		g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'manual'",
+			"org.gnome.system.proxy.http host": "'" + host + "'", "org.gnome.system.proxy.http port": "7897"}}
+		backup := tempBackup(t, "b.json")
+		s := gnome(g.run)
+		var asked []string
+		s.Listening = func(addr string) bool { asked = append(asked, addr); return false }
+		s.Install(1081, backup)
+		s.Uninstall(backup)
+		if g.keys["org.gnome.system.proxy mode"] != "'none'" || !slices.Contains(asked, dial) {
+			t.Errorf("%s: mode %s, asked %v", host, g.keys["org.gnome.system.proxy mode"], asked)
+		}
+	}
+}
+
+// XC-3: Clash Verge Rev's system proxy was on at the install (manual), then switched off in
+// Clash, which keeps running and leaves its address off. Cover puts ours back; uninstalling
+// leaves Clash's off, as it would be without Uni VPN.
+func TestLinuxUninstallKeepsAnotherToolsOffThatCoverReplaced(t *testing.T) {
+	clash := "http://127.0.0.1:33331/commands/pac"
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'manual'",
+		"org.gnome.system.proxy.http host": "'127.0.0.1'", "org.gnome.system.proxy.http port": "7897"}}
+	backup := tempBackup(t, "b.json")
+	s := gnome(g.run)
+	s.Listening = func(string) bool { return true }
+	if r, _ := s.Install(1081, backup); r != "manual" {
+		t.Fatal(r, g.gnome())
+	}
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	g.keys["org.gnome.system.proxy autoconfig-url"] = "'" + clash + "'"
+	s.Cover(1081, backup)
+	if s.State(1081) != "ok" {
+		t.Fatal("not covered:", g.gnome())
+	}
+	if r, _ := s.Uninstall(backup); r != "restored" || g.keys["org.gnome.system.proxy mode"] != "'none'" {
+		t.Fatal("GNOME:", r, g.gnome())
+	}
+
+	k := &settings{keys: map[string]string{"kde ProxyType": "1", "kde httpProxy": "http://127.0.0.1 7897",
+		"org.gnome.system.proxy mode": "'none'"}}
+	ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	ks.Listening = func(string) bool { return true }
+	backup = tempBackup(t, "k.json")
+	if r, _ := ks.Install(1081, backup); r != "manual" {
+		t.Fatal(r, k.kde())
+	}
+	k.keys["kde ProxyType"] = "0"
+	k.keys["kde Proxy Config Script"] = clash
+	ks.Cover(1081, backup)
+	if ks.State(1081) != "ok" {
+		t.Fatal("not covered:", k.kde())
+	}
+	if r, _ := ks.Uninstall(backup); r != "restored" || k.keys["kde ProxyType"] != "0" {
+		t.Fatal("KDE:", r, k.kde())
+	}
+}
+
+// XA-2: the Store package keeps a proxy server set by hand without our rule (InstallOnce), so
+// its Cover does too. The installed core's Cover puts the rule back. A proxy on this computer
+// (Clash Verge Rev's manual mode) gets the rule back in both (R9P-1).
+func TestWindowsPackageCoverKeepsAManualProxy(t *testing.T) {
+	for _, packaged := range []bool{true, false} {
+		reg := &registry{}
+		s := windowsSystem(reg)
+		s.Packaged = packaged
+		manual := ""
+		s.WinManual = func() (string, string, error) { return manual, "", nil }
+		backup := tempBackup(t, "backup.json")
+		s.Install(1081, backup)
+		manual, reg.url = "proxy.corp:3128", ""
+		if r, _ := s.InstallOnce(1081, backup, false); r != "kept" {
+			t.Fatal(r)
+		}
+		s.Cover(1081, backup)
+		if IsOurs(reg.url, 1081) == packaged {
+			t.Errorf("packaged %v: after Cover %q", packaged, reg.url)
+		}
+		// Without the manual proxy the package's Cover puts the rule back too.
+		manual = ""
+		s.Cover(1081, backup)
+		if !IsOurs(reg.url, 1081) {
+			t.Errorf("packaged %v, no manual proxy: after Cover %q", packaged, reg.url)
+		}
+	}
+}
+
+// XC-1: a PAC before the install; the user switched "Use setup script" off and Cover put our
+// rule back. Uninstalling keeps the setting empty, as it would be without Uni VPN.
+func TestWindowsUninstallKeepsTheEmptySettingCoverReplaced(t *testing.T) {
+	reg := &registry{url: "http://wpad.corp/proxy.pac"}
+	s := windowsSystem(reg)
+	backup := tempBackup(t, "backup.json")
+	if r, _ := s.Install(1081, backup); r != "replaced" {
+		t.Fatal(r)
+	}
+	reg.url = ""
+	s.Cover(1081, backup)
+	if !IsOurs(reg.url, 1081) {
+		t.Fatal("not covered:", reg.url)
+	}
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "" {
+		t.Fatal(r, reg.url)
+	}
+	// Without Cover the PAC comes back.
+	reg.url = "http://wpad.corp/proxy.pac"
+	backup = tempBackup(t, "b2.json")
+	s.Install(1081, backup)
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://wpad.corp/proxy.pac" {
+		t.Fatal(r, reg.url)
+	}
+}
+
+// R9P-1: Windows Store package with Clash Verge Rev's system proxy on. Clash's
+// set_system_proxy writes PROXY_TYPE_DIRECT|PROXY_TYPE_PROXY, which deletes AutoConfigURL and
+// sets ProxyServer 127.0.0.1:7897 (at each Clash start, at login too). Since bb4cc8b the
+// package's Cover keeps that ("foreign"), and the package's next start (InstallOnce) says
+// "kept": the rule never comes back, university websites go through Clash instead of the VPN.
+// At 8a65053 the package's Cover put the rule back within one Cover period (WC-3's fix).
+func TestR9PackageClashSystemProxyRemovesTheRuleForGood(t *testing.T) {
+	reg := &registry{}
+	s := windowsSystem(reg)
+	s.Packaged = true
+	manual := ""
+	s.WinManual = func() (string, string, error) { return manual, "<local>", nil }
+	backup := tempBackup(t, "backup.json")
+	if r, _ := s.InstallOnce(1081, backup, false); r != "ok" || !IsOurs(reg.url, 1081) {
+		t.Fatal(r, reg.url)
+	}
+	// Clash Verge Rev starts (login autostart) with its system proxy on.
+	reg.url, manual = "", "127.0.0.1:7897"
+	for i := 0; i < 3; i++ {
+		s.Cover(1081, backup)
+	}
+	after := reg.url
+	r, _ := s.InstallOnce(1081, backup, false) // the package's core starts again (next login)
+	s.Cover(1081, backup)
+	if !IsOurs(reg.url, 1081) {
+		t.Errorf("package + Clash system proxy: after 3 Covers %q, after a core restart (%s) and Cover %q: the rule never comes back",
+			after, r, reg.url)
+	}
+	// The setup version (not packaged) does put it back (our PAC passes the rest to Clash).
+	reg2 := &registry{}
+	s2 := windowsSystem(reg2)
+	s2.WinManual = s.WinManual
+	b2 := tempBackup(t, "b2.json")
+	manual = ""
+	s2.Install(1081, b2)
+	reg2.url, manual = "", "127.0.0.1:7897"
+	s2.Cover(1081, b2)
+	t.Logf("setup version, same events: %q", reg2.url)
+}
+
+// R9P-2: a company PAC set before the install; a tool that saves the proxy settings, switches
+// them to its own manual proxy (deleting AutoConfigURL) and restores the saved ones when it
+// ends (Fiddler, Charles, a Cisco client's msie-proxy policy during a connection). Cover runs
+// while the tool is attached and records "" in the backup; the tool then restores our rule
+// (what it saved); uninstall leaves no PAC. Without Uni VPN the tool would have restored the
+// company PAC.
+func TestR9SaveAndRestoreToolLosesTheCompanyPAC(t *testing.T) {
+	reg := &registry{url: "http://wpad.corp/proxy.pac"}
+	s := windowsSystem(reg)
+	manual := ""
+	s.WinManual = func() (string, string, error) { return manual, "<local>", nil }
+	backup := tempBackup(t, "backup.json")
+	if r, _ := s.Install(1081, backup); r != "replaced" {
+		t.Fatal(r)
+	}
+	saved := reg.url // the tool attaches: saves, then manual only
+	reg.url, manual = "", "127.0.0.1:8888"
+	s.Cover(1081, backup)
+	reg.url, manual = saved, "" // the tool detaches: restores what it saved (ours)
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://wpad.corp/proxy.pac" {
+		t.Errorf("after uninstall %s %q, before the install %q", r, reg.url, "http://wpad.corp/proxy.pac")
 	}
 }

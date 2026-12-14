@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -104,6 +105,9 @@ type Updater struct {
 	Windows bool
 	// Exe is the program's own path below Root, slash-separated.
 	Exe string
+	// Account is who runs it (a user id, on Windows a SID): on Windows every account's daemon
+	// shares the install and its trial, but not its crash file.
+	Account string
 	// rootErr is why Root is not an installation the updater may change.
 	rootErr string
 
@@ -124,6 +128,9 @@ func ExeName(goos string) string {
 func New(commit string) *Updater {
 	u := &Updater{Commit: commit, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Client: http.DefaultClient,
 		Run: RunHidden, Files: osFS{}, Windows: runtime.GOOS == "windows", Exe: ExeName(runtime.GOOS)}
+	if me, err := user.Current(); err == nil {
+		u.Account = me.Uid
+	}
 	exe, err := os.Executable()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)
@@ -260,6 +267,9 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 	if m.Commit == u.Commit {
 		return "", nil
 	}
+	if m.Commit == u.Skipped() {
+		return "", skippedError(m.Commit)
+	}
 	name := ZipName(u.GOOS, u.GOARCH)
 	digest, ok := m.Files[name]
 	if !ok {
@@ -291,9 +301,10 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 
 // staged is a new version unpacked next to the program, not yet in place.
 type staged struct {
-	folder string
-	files  []string // slash-separated, relative to the root
-	commit string
+	folder  string
+	files   []string // slash-separated, relative to the root
+	commit  string
+	version string // as the program says it, "" when it did not
 }
 
 func (s *staged) discard() { os.RemoveAll(s.folder) }
@@ -423,6 +434,9 @@ func (u *Updater) FromPackage(ctx context.Context, dir, version string) (string,
 	if err != nil || !ValidCommit(commit) || commit == u.Commit {
 		return "", nil
 	}
+	if commit == u.Skipped() {
+		return "", skippedError(commit)
+	}
 	vctx, cancel := context.WithTimeout(ctx, time.Minute)
 	out, err := u.Run(vctx, filepath.Join(dir, filepath.FromSlash(u.Exe)), "--version")
 	cancel()
@@ -516,11 +530,12 @@ func Newer(a, b string) bool {
 	return x != nil && y != nil && slices.Compare(x, y) > 0
 }
 
-// smokeTest: the new program must start and know its commit.
+// smokeTest: the new program must start and know its commit. With --selftest it also reads
+// config.toml first (cmd/uni-vpn); a version without it ignores what follows --version.
 func (u *Updater) smokeTest(ctx context.Context, s *staged) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	out, err := u.Run(ctx, filepath.Join(s.folder, filepath.FromSlash(u.Exe)), "--version")
+	out, err := u.Run(ctx, filepath.Join(s.folder, filepath.FromSlash(u.Exe)), "--version", "--selftest")
 	if err != nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 		detail := strings.TrimSpace(lines[len(lines)-1])
@@ -531,6 +546,12 @@ func (u *Updater) smokeTest(ctx context.Context, s *staged) error {
 	}
 	if !strings.Contains(string(out), s.commit) {
 		return errorf("the download is not the requested version")
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		// "uni-vpn 0.1.<CI run> <commit>"
+		if fields := strings.Fields(line); len(fields) == 3 && fields[2] == s.commit {
+			s.version = fields[1]
+		}
 	}
 	return nil
 }
@@ -546,6 +567,21 @@ func (u *Updater) Apply() (string, error) {
 		return "", errorf("no update pending")
 	}
 	defer s.discard()
+	// Another start went back from it while it waited (on Windows every account's daemon
+	// updates the same folder).
+	if s.commit == u.Skipped() {
+		return "", skippedError(s.commit)
+	}
+	// Another account's daemon installed another version while this one waited: this one
+	// would go back to an older one and drop the copy that version goes back to.
+	data, _ := os.ReadFile(filepath.Join(u.Root, CommitFile))
+	switch c := strings.TrimSpace(string(data)); {
+	case c == s.commit && c != u.Commit:
+		// Installed already (.commit goes last): a restart runs it.
+		return s.commit, nil
+	case c != "" && c != u.Commit:
+		return "", errorf("another version was installed meanwhile")
+	}
 	if err := u.install(s); err != nil {
 		return "", errorf("installing the update failed: %s", err)
 	}
@@ -568,6 +604,13 @@ func (u *Updater) path(rel string) string { return filepath.Join(u.Root, filepat
 // as its working directory, so the folder itself cannot be swapped.
 func (u *Updater) install(s *staged) error {
 	previous := u.InstalledFiles()
+	// What a version that does not start goes back to (rollback.go).
+	if err := u.savePrevious(s, previous); err != nil {
+		return fmt.Errorf("keeping a copy of this version failed: %w", err)
+	}
+	if err := u.writeTrial(&trial{Commit: s.commit, Version: s.version, Since: time.Now().Unix()}); err != nil {
+		return err
+	}
 	// Listed before they are in place, so a crash halfway still leaves them known.
 	if err := u.writeList(union(previous, s.files)); err != nil {
 		return err
@@ -679,7 +722,11 @@ func (u *Updater) RemoveOld() {
 	if u.Root == "" {
 		return
 	}
-	for _, rel := range u.InstalledFiles() {
+	// The program's own, also when a rollback left no list (rollback.go).
+	for _, rel := range union(u.InstalledFiles(), []string{u.Exe}) {
+		if CheckPath(rel) != nil {
+			continue
+		}
 		for _, old := range oldNames(u.path(rel)) {
 			if st, err := os.Lstat(old); err == nil && st.Mode().IsRegular() {
 				_ = u.Files.Remove(old)

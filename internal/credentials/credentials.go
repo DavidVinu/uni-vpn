@@ -35,6 +35,10 @@ const (
 // SyncUser is the account name of the KindSync entry: one per device, not per university ID.
 const SyncUser = "device"
 
+// RefusedName is the file in the state folder that names the account whose password the
+// gateway refused: the next core does not send it again. Storing a new password removes it.
+const RefusedName = "password-refused"
+
 const (
 	Service = "uni-vpn"
 	Label   = "Uni VPN"
@@ -173,6 +177,9 @@ func (k *Keyring) cred() CredStore {
 	}
 	if k.phone() {
 		return AndroidStore()
+	}
+	if platform.Packaged && k.GOOS == "" {
+		return packaged()
 	}
 	return nativeCred{}
 }
