@@ -22,7 +22,7 @@ class RegistryTests(unittest.TestCase):
             "bonn", "mannheim", "kassel", "kassel-students", "fu-berlin", "oxford", "tamu", "ucf", "osu", "utexas",
             "asu", "ufl", "umn", "uiuc", "uga", "unc", "ncsu", "ncsu-students", "uwaterloo", "uottawa",
             "uottawa-students", "carleton", "hku", "hku-students", "ugr", "uni-halle",
-            "hs-flensburg", "w-hs", "hs-offenburg", "uni-hamburg", "uni-jena", "uni-weimar", "th-koeln", "thu",
+            "hs-flensburg", "w-hs", "hs-offenburg", "uni-hamburg", "uni-jena", "uni-weimar", "th-koeln", "thu", "uni-ulm",
             "tu-braunschweig"})
 
     def test_heidelberg_keeps_todays_values(self):
