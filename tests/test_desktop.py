@@ -1,5 +1,6 @@
 import ast
 import hashlib
+import html
 import io
 import json
 import os
@@ -66,6 +67,42 @@ class SourcesTests(unittest.TestCase):
         self.assertEqual(scope["page_from"](["--port", "1081", link]), expected)
         self.assertEqual(scope["page_from"](["--port", "1081", "--hidden"]), None)
         self.assertEqual(scope["page_from"](["--page", "#settings"]), "#settings")
+
+    def test_linux_shell_keeps_the_note_when_another_program_answers(self):
+        # RA1-1: the port answers 200 with another instance id. The "Not running" note must not
+        # give way to the guard's blank page on every poll (a window that flickers for ever).
+        source = (ROOT / "app" / "linux" / "uni-vpn-app.py").read_text(encoding="utf-8")
+        app = next(n for n in ast.parse(source).body if isinstance(n, ast.ClassDef) and n.name == "App")
+        methods = [n for n in app.body if isinstance(n, ast.FunctionDef)
+                   and n.name in ("guard", "note_down", "show_down", "show_instead")]
+        shell = ast.ClassDef(name="Shell", bases=[], keywords=[], body=methods, decorator_list=[])
+        scope = {"html": html, "DOWN_PAGE": "<p>{}</p>", "TEXTS": {"menu.not_running": "Not running"}}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[shell], type_ignores=[])), "uni-vpn-app.py", "exec"),
+             scope)
+        loads = []
+
+        class View:
+            def load_html(self, text, base):
+                loads.append(text)
+
+            def load_uri(self, uri):
+                loads.append(uri)
+
+        class Window:
+            def get_visible(self):
+                return True
+
+        shell = scope["Shell"]()
+        shell.view, shell.window, shell.target = View(), Window(), "http://127.0.0.1:1/?app=1"
+        shell.allowed, shell.shown, shell.down, shell.failed, shell.reachable = True, None, False, False, False
+        for misses in range(1, 8):  # each poll: check() -> guard, then render -> note_down
+            shell.misses = misses
+            shell.guard(False, "")
+            shell.note_down()
+        self.assertEqual(loads, ["about:blank", "<p>Not running</p>"])
+        shell.reachable = True  # this account's uni-vpn answers again: its page
+        shell.guard(True, None)
+        self.assertEqual(loads[-1], shell.target)
 
     def test_mac_background_hint_matches_the_catalogs(self):
         # The Mac app carries these texts itself: they show when the service cannot run.

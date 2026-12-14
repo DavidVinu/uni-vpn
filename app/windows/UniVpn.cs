@@ -866,7 +866,8 @@ class MainWindow : Form
         bool was = this.allowed;
         this.allowed = allowed;
         if (!ready) { if (instead != null) shown = instead; return; }
-        if (instead != null && instead != shown) ShowInstead(instead);
+        // The note (NoteDown) stands for the blank page: replacing it every poll flickers.
+        if (instead != null && instead != shown && !(instead == "" && down)) ShowInstead(instead);
         else if (allowed && !was && shown != null && Visible)
         {
             shown = null;

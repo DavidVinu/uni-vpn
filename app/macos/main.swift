@@ -357,7 +357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let was = self.allowed
         self.allowed = allowed
         guard let view = webView else { return }
-        if let instead = instead, instead != shown {
+        if let instead = instead, instead != shown, !(instead.isEmpty && down) {
+            // The note (noteDown) stands for the blank page: replacing it every poll flickers.
             showInstead(instead)
         } else if allowed && !was && shown != nil && windowOpen {
             shown = nil

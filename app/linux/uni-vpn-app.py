@@ -373,7 +373,8 @@ class App(Gtk.Application):
         was, self.allowed = self.allowed, allowed
         if self.view is None:
             return
-        if instead is not None and instead != self.shown:
+        if instead is not None and instead != self.shown and not (instead == "" and self.down):
+            # The note (note_down) stands for the blank page: replacing it every poll flickers.
             self.show_instead(instead)
         elif allowed and not was and self.shown is not None and self.window.get_visible():
             self.shown, self.down = None, False
