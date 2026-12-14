@@ -6,6 +6,7 @@ package winsys
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -241,3 +242,40 @@ func pathEntries(value string) []string {
 }
 
 func joinPath(entries []string) string { return strings.Join(entries, ";") }
+
+// ProxyWritten is told how the Store package's last write of the proxy rule reached the real
+// registry ("in-process" or "reg.exe"), each time that changes.
+var ProxyWritten func(how string)
+
+// proxyWriteChecked is the Store package's write of the proxy rule: in its own process, then
+// read back from outside it. Where the two differ, the write landed in the package's private
+// registry (its virtualization is on after all), and reg.exe writes it.
+func proxyWriteChecked(url string, write func(string) error, readOutside func() (string, error),
+	writeOutside func(string) error) (how string, err error) {
+	err = write(url)
+	if err == nil {
+		got, rerr := readOutside()
+		if rerr != nil || got == url {
+			// Not to be checked (S mode blocks reg.exe): the write stands.
+			return "in-process", nil
+		}
+		err = errors.New("written in the package only")
+	}
+	if oerr := writeOutside(url); oerr != nil {
+		return "", fmt.Errorf("%v; %v", err, oerr)
+	}
+	return "reg.exe", nil
+}
+
+// regValue is the value of name in what "reg.exe query" printed, "" when it is not there.
+func regValue(out, name string) string {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || !strings.EqualFold(f[0], name) {
+			continue
+		}
+		_, value, _ := strings.Cut(strings.TrimSpace(line), f[1])
+		return strings.TrimSpace(value)
+	}
+	return ""
+}

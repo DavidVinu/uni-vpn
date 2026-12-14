@@ -55,6 +55,18 @@ try {
   }
   if ($rule -notlike "http://127.0.0.1:1081/*") { Logs; throw "rule for the websites: '$rule'" }
   Write-Host "rule for the websites: $rule"
+  # Written by the package's own process: reg.exe is only the way out where that write does not
+  # reach the real registry, so it would hide a manifest that no longer turns virtualization off.
+  $how = ""
+  foreach ($i in 1..10) {
+    $how = Get-ChildItem "$env:LOCALAPPDATA\Packages\$($package.PackageFamilyName)" -Recurse -Filter daemon.log -ErrorAction SilentlyContinue |
+      Select-String -Pattern "rule for the websites is written \((.+)\)" | Select-Object -Last 1 |
+      ForEach-Object { $_.Matches[0].Groups[1].Value }
+    if ($how) { break }
+    Start-Sleep -Seconds 1
+  }
+  if ($how -ne "in-process") { Logs; throw "rule for the websites written by '$how', expected in-process" }
+  Write-Host "rule for the websites written: $how"
 
   $headers = @{ "X-Uni-VPN" = "1" }
   Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:1081/api/setup" -Headers $headers -ContentType "application/json" `

@@ -386,6 +386,10 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 			opts.ProxyInstall = func(port int, withdrawn bool) (string, error) {
 				return sysproxy.InstallOnce(port, "", withdrawn)
 			}
+			// Which way reached the browsers (packaging/windows/test-msix.ps1 checks it).
+			winsys.ProxyWritten = func(how string) {
+				d.logf(slog.LevelInfo, "The rule for the websites is written (%s)", how)
+			}
 		}
 		if platform.IsAndroid || platform.IsIOS {
 			opts.ProxyInstall = func(int, bool) (string, error) { return "ok", nil }

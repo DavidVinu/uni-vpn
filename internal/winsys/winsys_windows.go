@@ -81,21 +81,32 @@ func proxyManual(key registry.Key) (server, override string) {
 	return server, override
 }
 
+var (
+	proxyHowMu sync.Mutex
+	proxyHow   string
+)
+
 // ProxySet writes AutoConfigURL ("" removes it) and tells WinINet users to re-read it.
 func ProxySet(url string) error {
-	err := proxyWrite(url)
-	if err != nil && platform.Packaged {
-		// The manifest turns the package's registry virtualization off, so its own write
-		// reaches the real HKCU; reg.exe is the way out where that fails. S mode and the
-		// "registry editing tools" policy block reg.exe.
-		if rerr := proxyWriteOutside(url); rerr == nil {
-			err = nil
-		} else {
-			err = fmt.Errorf("%v; %v", err, rerr)
+	if !platform.Packaged {
+		if err := proxyWrite(url); err != nil {
+			return err
 		}
-	}
-	if err != nil {
-		return err
+	} else {
+		// The manifest turns the package's registry virtualization off, so its own write
+		// reaches the real HKCU; reg.exe is the way out where it did not. S mode and the
+		// "registry editing tools" policy block reg.exe.
+		how, err := proxyWriteChecked(url, proxyWrite, proxyReadOutside, proxyWriteOutside)
+		if err != nil {
+			return err
+		}
+		proxyHowMu.Lock()
+		changed := how != proxyHow
+		proxyHow = how
+		proxyHowMu.Unlock()
+		if changed && ProxyWritten != nil {
+			ProxyWritten(how)
+		}
 	}
 	// Tell WinINet users (Edge, Chrome, Firefox with system settings) to re-read the settings.
 	procInternetSetOptionW.Call(0, internetOptionSettingsChanged, 0, 0)
@@ -118,7 +129,23 @@ func proxyWrite(url string) error {
 	return err
 }
 
-// proxyWriteOutside is proxyWrite for the MSIX package if its own writes to HKCU fail.
+// proxyReadOutside is AutoConfigURL as reg.exe reads it, outside the package's virtualization.
+func proxyReadOutside() (string, error) {
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return "", err
+	}
+	// The whole key: a missing value would be an error too, like a blocked reg.exe.
+	cmd := exec.Command(system+`\reg.exe`, "query", `HKCU\`+InternetSettings)
+	platform.HideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return regValue(string(out), "AutoConfigURL"), nil
+}
+
+// proxyWriteOutside is proxyWrite for the MSIX package if its own writes do not reach HKCU.
 // reg.exe, Windows' own program, writes the real HKCU even for a virtualized package.
 func proxyWriteOutside(url string) error {
 	system, err := windows.GetSystemDirectory()
@@ -128,7 +155,8 @@ func proxyWriteOutside(url string) error {
 	key := `HKCU\` + InternetSettings
 	args := []string{"add", key, "/v", "AutoConfigURL", "/t", "REG_SZ", "/d", url, "/f"}
 	if url == "" {
-		if current, _ := ProxyGet(); current == "" {
+		// Read from outside too: the package's own view may have it removed already.
+		if current, err := proxyReadOutside(); err == nil && current == "" {
 			return nil
 		}
 		args = []string{"delete", key, "/v", "AutoConfigURL", "/f"}
