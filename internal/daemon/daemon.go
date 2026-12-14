@@ -247,6 +247,12 @@ type Daemon struct {
 	httpWaiting   *httpapi.Server // its port was taken at the start; the ticker tries again
 	heldByOther   bool            // portHeld found another account's program on that port
 	ruleRefused   string          // installRule's last refusal, "" after it worked
+	// resuming: the tunnel asked after a wake to reconnect with its session's cookie, until it
+	// reports back.
+	resuming Tunnel
+	// quietStop: the tunnel ends without the user's click (a wake): "Not connected", not
+	// "Disconnected".
+	quietStop bool
 	// socksTaken: another program holds the SOCKS port, so the rule sends everything directly
 	// (whatever listens there would get the browser's connections).
 	socksTaken bool
@@ -2181,6 +2187,11 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if !online && unis.GatewayRetired(cfg.Host, time.Unix(int64(d.wall()), 0)) {
+			// Its university switched it off: no network will bring it back.
+			d.final(Error, messages.GatewayRetired)
+			return
+		}
 		if !online {
 			d.offlineAt = d.mono()
 			d.offlineRun++
@@ -2331,7 +2342,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		d.set(Connecting, messages.Connecting)
 		tun, err := d.opts.TunnelFactory()
 		if err == nil {
-			d.tun = tun
+			d.tun, d.quietStop = tun, false
 			d.unlocked(func() { err = tun.Start(password, secret) })
 		}
 		if err != nil {
@@ -2479,7 +2490,10 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			continue
 		}
 
-		d.failures, d.totpRetried, d.signedIn = 0, false, [2]int{generation + 1, account + 1}
+		// failures is reset only by a tunnel that stayed up (below): one that the gateway ends
+		// right away (another device's sign-in) keeps the back-off growing.
+		d.totpRetried, d.signedIn = false, [2]int{generation + 1, account + 1}
+		readyAt := d.mono()
 		d.lockedAgain, d.triesOver = false, false
 		_ = os.WriteFile(filepath.Join(d.opts.TokenDir, signedInName), []byte(d.cfg.User+"\n"+d.cfg.Host), 0o600)
 		d.forgetRefusal()
@@ -2504,13 +2518,28 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			return
 		}
 		d.tun = nil
+		resuming := d.resuming == tun
+		d.resuming = nil
+		if d.mono()-readyAt >= stableAfter {
+			d.failures = 0
+		}
 		d.unlocked(d.closeAll)
 		if ctx.Err() != nil {
 			return
 		}
 		if tun.StoppedByUs() {
+			d.failures = 0
 			d.afterStop(true)
 			continue // a RequestConnect in the meantime takes effect via hasDemand()
+		}
+		if resuming {
+			// Its session did not survive the sleep (the cookie expired): as the teardown at the
+			// wake was before, a new sign-in only for use.
+			d.logf(slog.LevelInfo, "Tunnel ended while reconnecting after the wake (exit code %s)", returnCode(tun))
+			d.failures = 0
+			d.quietStop = true
+			d.afterStop(true)
+			continue
 		}
 		v, classified := tun.Classification()
 		if !classified {
@@ -2542,6 +2571,79 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 	}
 }
 
+// reconnecter is a tunnel that can reconnect with its session's cookie, without a new sign-in.
+// Reconnect returns nil where it cannot (Windows has no SIGUSR2); the channel is closed once
+// the tunnel is back.
+type reconnecter interface {
+	Reconnect() <-chan struct{}
+}
+
+// resumeWait: how long a tunnel asked to reconnect after a wake has to report back before it
+// is torn down.
+var resumeWait = 20 * time.Second
+
+// resumeSession keeps a connected tunnel over a wake: openconnect reconnects with its session's
+// cookie, as on the phones, so the next page needs no new sign-in (a Duo push). Not after a
+// sleep longer than the idle limit without use (the phones count the sleep towards it too), and
+// not for one still connecting (TD-1). It reports whether it did; the caller tears the tunnel
+// down otherwise.
+func (d *Daemon) resumeSession(tun Tunnel, wall float64, grace time.Duration) bool {
+	r, ok := tun.(reconnecter)
+	if !ok || d.state != Connected {
+		return false
+	}
+	if d.forwarder.Active() == 0 && wall-d.activityWall > d.cfg.IdleMinutes*60 {
+		return false
+	}
+	back := r.Reconnect()
+	if back == nil {
+		return false
+	}
+	d.logf(slog.LevelInfo, "Resume detected, reconnecting the tunnel with its session")
+	d.resuming = tun
+	go d.awaitResume(tun, back, grace)
+	return true
+}
+
+// awaitResume tears the tunnel down when it is not back within resumeWait. One that exits is
+// the connect loop's.
+func (d *Daemon) awaitResume(tun Tunnel, back <-chan struct{}, grace time.Duration) {
+	timer := time.NewTimer(resumeWait)
+	defer timer.Stop()
+	select {
+	case <-back:
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.resuming == tun {
+			d.resuming = nil
+			d.logf(slog.LevelInfo, "Tunnel back after the wake, without a new sign-in")
+		}
+		return
+	case <-tun.Exited():
+		return
+	case <-d.stop:
+		return
+	case <-timer.C:
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.resuming != tun || d.tun != tun || d.state != Connected {
+		return
+	}
+	d.resuming = nil
+	d.logf(slog.LevelWarn, "Tunnel not back %.0f s after the wake, tearing it down", resumeWait.Seconds())
+	d.quietStop = true
+	d.set(Disconnecting, messages.Disconnecting)
+	d.unlocked(func() {
+		d.closeAll()
+		tun.Stop(grace)
+	})
+}
+
+// stableAfter: seconds a tunnel has to stay up before its end counts as a fresh start for the
+// back-off.
+const stableAfter = 60
+
 func elapsed(start, ready time.Time) float64 {
 	if start.IsZero() || ready.IsZero() {
 		return 0
@@ -2558,10 +2660,12 @@ func returnCode(tun Tunnel) string {
 
 // afterStop: connected says whether the tunnel got ready. One that never did was no connection.
 func (d *Daemon) afterStop(connected bool) {
+	quiet := d.quietStop
+	d.quietStop = false
 	if d.pausedByCisco {
 		d.pausedByCisco = false
 		d.set(Blocked, messages.Blocked)
-	} else if connected {
+	} else if connected && !quiet {
 		d.set(Idle, messages.Disconnected)
 	} else {
 		d.set(Idle, messages.NotConnected)
@@ -2693,16 +2797,17 @@ func (d *Daemon) ticker() {
 				d.explicit = false
 				d.onceCode = ""
 			}
-			if tun := d.tun; tun != nil {
-				// Stop cleanly instead of SIGUSR2: the state machine then goes through
-				// disconnecting -> idle and reconnects if there is demand.
+			if tun := d.tun; tun != nil && !d.resumeSession(tun, wall, grace) {
+				// Stop cleanly: the state machine then goes through disconnecting -> idle and
+				// reconnects if there is demand.
 				d.logf(slog.LevelInfo, "Resume detected, reconnecting the tunnel")
+				d.quietStop = true
 				d.set(Disconnecting, messages.Disconnecting)
 				d.unlocked(func() {
 					d.closeAll()
 					tun.Stop(grace)
 				})
-			} else if d.state == Offline || d.state == Error {
+			} else if tun == nil && (d.state == Offline || d.state == Error) {
 				// Look for the network, or try again, now: not at the end of the loop's sleep or
 				// back-off, which the sleep did not shorten (the failures were on the old network).
 				d.failures = 0

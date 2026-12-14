@@ -70,12 +70,18 @@ var Markers = []Marker{
 	// "Failed to complete authentication" follows.
 	{"Please complete the authentication process", StateAuthFailed, SAMLRequired},
 	{"No SSO handler", StateAuthFailed, SAMLRequired},
+	// ASA's legacy page for a client that did not offer the web sign-in its group needs (error
+	// 108 before it; univpn.uni-kassel.de, 2026-12-14). The password was never asked for.
+	{"Please upgrade your AnyConnect Client", StateAuthFailed, SAMLRequired},
 	// Gateway or network trouble: openconnect prints these before its closing
 	// "Failed to complete authentication"; the password was never checked.
 	{"result from server", StateError, messages.ConnectFailed.Text}, // "Unexpected 503 result from server"
 	{"Failed to open HTTPS connection", StateError, messages.ConnectFailed.Text},
 	{"Failed to connect to host", StateError, messages.ConnectFailed.Text},
 	{"Got inappropriate HTTP CONNECT response", StateError, messages.ConnectFailed.Text},
+	// The tunnel refused after a good sign-in (a session limit; ocserv max-same-clients), or a
+	// session's cookie that expired: no password problem.
+	{"Cookie was rejected by server", StateError, messages.ConnectFailed.Text},
 	{"Creating SSL connection failed", StateError, messages.ConnectFailed.Text},
 	{"Failed to complete authentication", StateAuthFailed, AuthRejected},
 	// After the login (openconnect exits 1): the gateway ended the session (main.c), the

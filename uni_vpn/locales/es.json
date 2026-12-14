@@ -208,6 +208,7 @@
   "msg.connect_failed.reason": "No se pudo conectar con tu universidad.",
   "msg.server_untrusted.reason": "El servidor de tu universidad no superó un control de seguridad.",
   "msg.port_in_use": "Otro programa lo está impidiendo. Uni VPN sigue intentándolo. Si continúa, reinicia el ordenador.",
+  "msg.gateway_retired": "Tu universidad ha apagado esta VPN. Uni VPN no puede conectarse a lo que la sustituye.",
   "msg.program_missing": "Falta una parte de Uni VPN. Pulsa Reparar.",
   "msg.start_failed": "Uni VPN no pudo iniciar la conexión. Pulsa Reparar.",
   "msg.not_elevated": "A Uni VPN le falta un permiso que necesita. Pulsa Reparar.",

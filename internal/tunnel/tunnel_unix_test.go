@@ -653,6 +653,46 @@ func TestReconnectSendsSIGUSR2(t *testing.T) {
 	tn.Stop(2 * time.Second)
 }
 
+// openconnect 9.12 after SIGUSR2: "Caller paused the connection", "User requested reconnect",
+// then the CSTP connection again with the session's cookie, no new sign-in.
+func TestReconnectReportsTheSessionBack(t *testing.T) {
+	f := newFlow(t)
+	tn := f.make()
+	f.start(tn, "x", "")
+	if !tn.WaitReady(15 * time.Second) {
+		t.Fatal("not ready")
+	}
+	back := tn.Reconnect()
+	if back == nil {
+		t.Fatal("no reconnect on a POSIX system")
+	}
+	select {
+	case <-back:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not back:", tn.StderrTail())
+	}
+	tn.Stop(2 * time.Second)
+}
+
+// A connection that does not come back (no network after the wake) never reports back: the
+// daemon's time limit ends it.
+func TestReconnectThatHangsDoesNotReportBack(t *testing.T) {
+	f := newFlow(t)
+	t.Setenv("FAKE_RECONNECT", "hang")
+	tn := f.make()
+	f.start(tn, "x", "")
+	if !tn.WaitReady(15 * time.Second) {
+		t.Fatal("not ready")
+	}
+	back := tn.Reconnect()
+	select {
+	case <-back:
+		t.Fatal("reported back:", tn.StderrTail())
+	case <-time.After(time.Second):
+	}
+	tn.Stop(2 * time.Second)
+}
+
 func TestStopBeforeStartKillsTheProcess(t *testing.T) {
 	f := newFlow(t)
 	tn := f.make()

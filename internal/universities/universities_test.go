@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DavidVinu/uni-vpn/internal/i18n"
 )
@@ -400,5 +401,31 @@ func TestRetiredAreNotListed(t *testing.T) {
 		if p, ok := Retired(id); !ok || p.ID != OtherID || p.Host == "" {
 			t.Errorf("%s: %+v %v", id, p, ok)
 		}
+	}
+}
+
+// GW-2: Texas A&M switches its Cisco VPN off on 2026-12-23 (the gateway's own banner): from
+// that day it is retired like FAU, and its gateway's failures say so instead of "No internet".
+func TestTAMURetiresOnItsDate(t *testing.T) {
+	defer func(c func() time.Time) { clock = c }(clock)
+	before := time.Date(2026, 12, 22, 23, 0, 0, 0, time.Local)
+	after := time.Date(2026, 12, 23, 0, 30, 0, 0, time.Local)
+	listed := func() bool {
+		return slices.ContainsFunc(PublicList(), func(p PublicProfile) bool { return p.ID == "tamu" })
+	}
+	clock = func() time.Time { return before }
+	if _, ok := Get("tamu"); !ok || !listed() || GatewayRetired("connect.tamu.edu", before) {
+		t.Fatal("retired before its date")
+	}
+	clock = func() time.Time { return after }
+	if _, ok := Get("tamu"); ok || listed() || len(Search("Texas A&M")) != 0 {
+		t.Fatal("still listed after its date")
+	}
+	p, ok := Retired("tamu")
+	if !ok || p.ID != OtherID || p.Host != "connect.tamu.edu" || p.Authgroup != "tunnel_all_traffic" {
+		t.Fatalf("%+v %v", p, ok)
+	}
+	if !GatewayRetired("connect.tamu.edu", after) || !GatewayRetired("Connect.TAMU.edu", after) || GatewayRetired("vpn.fau.de", after) {
+		t.Fatal("GatewayRetired")
 	}
 }
