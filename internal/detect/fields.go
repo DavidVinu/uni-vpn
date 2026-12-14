@@ -6,6 +6,7 @@ package detect
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -66,8 +67,11 @@ func pyLower(s string) string {
 
 func checkHost(value string) (string, error) {
 	value = strings.TrimRight(pyLower(pyStrip(value)), ".")
-	name, _, _ := strings.Cut(value, ":")
+	name, port, withPort := strings.Cut(value, ":")
 	if len(name) > 253 || !hostRE.MatchString(value) {
+		return "", TextError("host", i18n.T("address.invalid"))
+	}
+	if n, _ := strconv.Atoi(port); withPort && (n < 1 || n > 65535) {
 		return "", TextError("host", i18n.T("address.invalid"))
 	}
 	return value, nil
