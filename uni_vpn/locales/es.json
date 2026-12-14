@@ -112,6 +112,7 @@
   "settings.about": "Acerca de",
   "settings.log": "Registro",
   "settings.auto_update": "Actualizaciones automáticas",
+  "settings.count_setup": "Contar mi instalación de forma anónima",
   "settings.version": "Versión",
   "settings.devices": "Dispositivos",
   "sync.add": "Añadir un dispositivo",
@@ -239,6 +240,9 @@
   "uni.w-hs.mfa.1": "Abre la {portal} e inicia sesión sin @w-hs.de; si ya tienes un token, escribe un código de ese token. Pulsa «Token ausrollen» a la izquierda y luego otra vez «Token ausrollen» abajo (no «Neuen Token ausrollen»).",
   "uni.w-hs.mfa.2": "Haz una captura del código QR ({shot}) y arrástrala o pégala aquí. Escanéalo también con la app de tu móvil.{secret}",
   "phone.on": "Activado",
+  "uni.uni-ulm.mfa.1": "Abre la {portal} e inicia sesión con tu cuenta kiz, con un código de tu app si te lo pide. Abre «MFA-Verwaltung» y pulsa «Software-Token erstellen/testen».",
+  "uni.uni-ulm.mfa.2": "Pulsa «Software-Token erzeugen». Haz una captura del código QR ({shot}) y arrástrala o pégala aquí. Escanéalo también con la app de tu móvil.{secret}",
+  "uni.uni-ulm.mfa.3": "Escribe este código en el campo «Aktivieren/Testen» y confírmalo.{code}",
   "phone.off": "Desactivado",
   "phone.edit_websites": "Añadir un sitio web",
   "phone.scan_qr": "Escanear código QR",
@@ -294,5 +298,8 @@
   "phone.uni.ugr.mfa.1": "Abre la {portal} e inicia sesión. Elige «Doble Factor Autenticación para Servicios TIC UGR» y toca «Generar nuevo token».",
   "phone.uni.ugr.mfa.2": "Escanea el código QR que aparece, o copia la línea que empieza por otpauth://, y pégala abajo. Añádelo también a tu generador de códigos.",
   "phone.uni.w-hs.mfa.1": "Abre la {portal} e inicia sesión sin @w-hs.de. La página solo se abre en la red de la universidad, o a través de Uni VPN una vez configurado. Si ya tienes un token, escribe un código de ese token. Toca «Token ausrollen» y luego otra vez «Token ausrollen» abajo (no «Neuen Token ausrollen»).",
-  "phone.uni.w-hs.mfa.2": "Escanea el código QR que aparece, o copia la línea que empieza por otpauth://, y pégala abajo. Añádelo también a tu generador de códigos."
+  "phone.uni.w-hs.mfa.2": "Escanea el código QR que aparece, o copia la línea que empieza por otpauth://, y pégala abajo. Añádelo también a tu generador de códigos.",
+  "phone.uni.uni-ulm.mfa.1": "Abre la {portal} e inicia sesión con tu cuenta kiz, con un código de tu app si te lo pide. La página solo se abre en la red de la universidad, en eduroam o a través de Uni VPN una vez configurado. Abre «MFA-Verwaltung» y toca «Software-Token erstellen/testen».",
+  "phone.uni.uni-ulm.mfa.2": "Toca «Software-Token erzeugen». Escanea el código QR que aparece, o copia la línea que empieza por otpauth://, y pégala abajo. Añádelo también a tu generador de códigos.",
+  "phone.uni.uni-ulm.mfa.3": "Escribe el código que se muestra aquí en el campo «Aktivieren/Testen» y confírmalo."
 }

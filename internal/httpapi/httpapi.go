@@ -622,6 +622,8 @@ func (s *Server) route(method, path, query string, hdrs headers, body []byte) (i
 		return s.domains(body)
 	case "/api/auto-update":
 		return s.autoUpdate(body)
+	case "/api/count-setup":
+		return s.countSetup(body)
 	case "/api/language":
 		return s.language(body)
 	case "/api/totp":
@@ -726,6 +728,35 @@ func (s *Server) autoUpdate(body []byte) (int, string, []byte, error) {
 		return text(400, "enabled must be true or false")
 	}
 	if err := s.daemon.SetAutoUpdate(enabled); err != nil {
+		var ve *ValueError
+		if errors.As(err, &ve) {
+			return problem(409, ve)
+		}
+		return problem(500, err)
+	}
+	return jsonReply(200, pyjson.O("ok", true, "enabled", enabled))
+}
+
+// SetupCounter is a daemon whose finished setup is counted (daemon/setupcount.go).
+type SetupCounter interface {
+	SetCountSetup(enabled bool) error
+}
+
+func (s *Server) countSetup(body []byte) (int, string, []byte, error) {
+	counter, ok := s.daemon.(SetupCounter)
+	if !ok {
+		return text(404, "not found")
+	}
+	data, utf8OK, err := loads(body)
+	value, ok := item(data, "enabled")
+	if !utf8OK || err != nil || !ok {
+		return text(400, "expected JSON with 'enabled'")
+	}
+	enabled, isBool := value.(bool)
+	if !isBool {
+		return text(400, "enabled must be true or false")
+	}
+	if err := counter.SetCountSetup(enabled); err != nil {
 		var ve *ValueError
 		if errors.As(err, &ve) {
 			return problem(409, ve)

@@ -12,6 +12,8 @@ concurrency:
 # The release number the installers and the core carry (and Settings shows).
 env:
   UNI_VPN_VERSION: 0.1.${{ github.run_number }}
+  # The real core connects to fake gateways here: it must not count a finished setup (docs/stats.md).
+  UNI_VPN_SETUP_COUNT_URL: "off"
 jobs:
   tests:
     strategy:

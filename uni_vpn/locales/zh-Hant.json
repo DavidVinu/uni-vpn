@@ -112,6 +112,7 @@
   "settings.about": "關於",
   "settings.log": "記錄",
   "settings.auto_update": "自動更新",
+  "settings.count_setup": "匿名計入安裝統計",
   "settings.version": "版本",
   "settings.devices": "裝置",
   "sync.add": "新增裝置",
@@ -239,6 +240,9 @@
   "uni.w-hs.mfa.1": "開啟{portal}，登入時不要加 @w-hs.de；如果你已經有令牌，請輸入它產生的驗證碼。按左側的「Token ausrollen」，然後再按下方的「Token ausrollen」（不要按「Neuen Token ausrollen」）。",
   "uni.w-hs.mfa.2": "擷取 QR 碼的螢幕截圖（{shot}），拖到這裡或貼上。也用手機上的 App 掃描它。{secret}",
   "phone.on": "已開啟",
+  "uni.uni-ulm.mfa.1": "開啟{portal}，用你的 kiz 帳戶登入；如果頁面要求，再輸入 App 中的驗證碼。開啟「MFA-Verwaltung」，然後按「Software-Token erstellen/testen」。",
+  "uni.uni-ulm.mfa.2": "按「Software-Token erzeugen」。擷取 QR 碼的螢幕截圖（{shot}），拖到這裡或貼上。也用手機上的 App 掃描它。{secret}",
+  "uni.uni-ulm.mfa.3": "在「Aktivieren/Testen」欄位中輸入這個驗證碼並確認。{code}",
   "phone.off": "已關閉",
   "phone.edit_websites": "新增網站",
   "phone.scan_qr": "掃描 QR 碼",
@@ -294,5 +298,8 @@
   "phone.uni.ugr.mfa.1": "開啟{portal}並登入。選擇「Doble Factor Autenticación para Servicios TIC UGR」，然後點按「Generar nuevo token」。",
   "phone.uni.ugr.mfa.2": "掃描顯示的 QR 碼，或複製以 otpauth:// 開頭的那一行，並貼到下方。也把它加入你的驗證碼產生器。",
   "phone.uni.w-hs.mfa.1": "開啟{portal}，登入時不要加 @w-hs.de。此頁面只能在校園網路內開啟，或在 Uni VPN 設定完成後透過它開啟。如果你已經有令牌，請輸入它產生的驗證碼。點按「Token ausrollen」，然後再點按下方的「Token ausrollen」（不要點按「Neuen Token ausrollen」）。",
-  "phone.uni.w-hs.mfa.2": "掃描顯示的 QR 碼，或複製以 otpauth:// 開頭的那一行，並貼到下方。也把它加入你的驗證碼產生器。"
+  "phone.uni.w-hs.mfa.2": "掃描顯示的 QR 碼，或複製以 otpauth:// 開頭的那一行，並貼到下方。也把它加入你的驗證碼產生器。",
+  "phone.uni.uni-ulm.mfa.1": "開啟{portal}，用你的 kiz 帳戶登入；如果頁面要求，再輸入 App 中的驗證碼。此頁面只能在校園網路內、eduroam 中開啟，或在 Uni VPN 設定完成後透過它開啟。開啟「MFA-Verwaltung」，然後點按「Software-Token erstellen/testen」。",
+  "phone.uni.uni-ulm.mfa.2": "點按「Software-Token erzeugen」。掃描顯示的 QR 碼，或複製以 otpauth:// 開頭的那一行，並貼到下方。也把它加入你的驗證碼產生器。",
+  "phone.uni.uni-ulm.mfa.3": "在「Aktivieren/Testen」欄位中輸入這裡顯示的驗證碼並確認。"
 }

@@ -42,7 +42,7 @@ RETRY_STATES = {State.offline, State.blocked, State.error}
 OTP_STEP = 30  # seconds per one-time code (RFC 6238, same as openconnect)
 BLOCKED_MESSAGE = M.BLOCKED
 # Universities whose security page opens only on campus or over the VPN (Go: vpnOnlyPortals).
-VPN_ONLY_PORTALS = frozenset({"heidelberg", "w-hs"})
+VPN_ONLY_PORTALS = frozenset({"heidelberg", "w-hs", "uni-ulm"})
 
 
 async def wait_event(event: asyncio.Event, timeout: float) -> bool:

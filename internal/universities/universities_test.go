@@ -37,7 +37,7 @@ func TestShippedRegistryLoads(t *testing.T) {
 		"bonn", "mannheim", "kassel", "kassel-students", "fu-berlin", "oxford", "tamu", "ucf", "osu", "utexas",
 		"asu", "ufl", "umn", "uiuc", "uga", "unc", "ncsu", "ncsu-students", "uwaterloo", "uottawa",
 		"uottawa-students", "carleton", "hku", "hku-students", "ugr", "uni-halle",
-		"hs-flensburg", "w-hs", "hs-offenburg", "uni-hamburg", "uni-jena", "uni-weimar", "th-koeln", "thu",
+		"hs-flensburg", "w-hs", "hs-offenburg", "uni-hamburg", "uni-jena", "uni-weimar", "th-koeln", "thu", "uni-ulm",
 		"tu-braunschweig"}
 	got := ids(Registry())
 	sort.Strings(got)
@@ -159,6 +159,10 @@ func TestProfilesFromTheProbes(t *testing.T) {
 		{"thu", "username_suffix", mustGet(t, "thu").UsernameSuffix, "@thu.de"},
 		{"tu-braunschweig", "host", mustGet(t, "tu-braunschweig").Host, "vpngate.tu-braunschweig.de"},
 		{"tu-braunschweig", "mfa", mustGet(t, "tu-braunschweig").MFA, "duo_push"},
+		// One group, password form; the kiz portal opens only on campus or over the VPN.
+		{"uni-ulm", "host", mustGet(t, "uni-ulm").Host, "vpn.uni-ulm.de"},
+		{"uni-ulm", "authgroup", mustGet(t, "uni-ulm").Authgroup, ""},
+		{"uni-ulm", "mfa", mustGet(t, "uni-ulm").MFA, "totp_field"},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.want {

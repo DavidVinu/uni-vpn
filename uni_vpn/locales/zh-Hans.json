@@ -112,6 +112,7 @@
   "settings.about": "关于",
   "settings.log": "日志",
   "settings.auto_update": "自动更新",
+  "settings.count_setup": "匿名计入安装统计",
   "settings.version": "版本",
   "settings.devices": "设备",
   "sync.add": "添加设备",
@@ -239,6 +240,9 @@
   "uni.w-hs.mfa.1": "打开{portal}，登录时不要加 @w-hs.de；如果你已经有令牌，请输入它生成的验证码。点击左侧的“Token ausrollen”，然后再点击下方的“Token ausrollen”（不要点击“Neuen Token ausrollen”）。",
   "uni.w-hs.mfa.2": "截取二维码的屏幕截图（{shot}），拖到这里或粘贴。也用手机上的应用扫描它。{secret}",
   "phone.on": "已开启",
+  "uni.uni-ulm.mfa.1": "打开{portal}，用你的 kiz 账户登录；如果页面要求，再输入应用中的验证码。打开“MFA-Verwaltung”，然后点击“Software-Token erstellen/testen”。",
+  "uni.uni-ulm.mfa.2": "点击“Software-Token erzeugen”。截取二维码的屏幕截图（{shot}），拖到这里或粘贴。也用手机上的应用扫描它。{secret}",
+  "uni.uni-ulm.mfa.3": "在“Aktivieren/Testen”栏中输入这个验证码并确认。{code}",
   "phone.off": "已关闭",
   "phone.edit_websites": "添加网站",
   "phone.scan_qr": "扫描二维码",
@@ -294,5 +298,8 @@
   "phone.uni.ugr.mfa.1": "打开{portal}并登录。选择“Doble Factor Autenticación para Servicios TIC UGR”，然后点按“Generar nuevo token”。",
   "phone.uni.ugr.mfa.2": "扫描显示的二维码，或复制以 otpauth:// 开头的那一行，并粘贴到下方。也把它添加到你的验证码生成器中。",
   "phone.uni.w-hs.mfa.1": "打开{portal}，登录时不要加 @w-hs.de。此页面只能在校园网内打开，或在 Uni VPN 设置完成后通过它打开。如果你已经有令牌，请输入它生成的验证码。点按“Token ausrollen”，然后再点按下方的“Token ausrollen”（不要点按“Neuen Token ausrollen”）。",
-  "phone.uni.w-hs.mfa.2": "扫描显示的二维码，或复制以 otpauth:// 开头的那一行，并粘贴到下方。也把它添加到你的验证码生成器中。"
+  "phone.uni.w-hs.mfa.2": "扫描显示的二维码，或复制以 otpauth:// 开头的那一行，并粘贴到下方。也把它添加到你的验证码生成器中。",
+  "phone.uni.uni-ulm.mfa.1": "打开{portal}，用你的 kiz 账户登录；如果页面要求，再输入应用中的验证码。此页面只能在校园网内、eduroam 中打开，或在 Uni VPN 设置完成后通过它打开。打开“MFA-Verwaltung”，然后点按“Software-Token erstellen/testen”。",
+  "phone.uni.uni-ulm.mfa.2": "点按“Software-Token erzeugen”。扫描显示的二维码，或复制以 otpauth:// 开头的那一行，并粘贴到下方。也把它添加到你的验证码生成器中。",
+  "phone.uni.uni-ulm.mfa.3": "在“Aktivieren/Testen”栏中输入这里显示的验证码并确认。"
 }

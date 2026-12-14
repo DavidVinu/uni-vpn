@@ -136,7 +136,8 @@ input.switch:focus-visible{box-shadow:0 0 0 2px var(--accent)}
 .list .item .remove{color:var(--bad);padding:4px 0 4px 12px}
 #devices .item>:first-child{min-width:0;overflow-wrap:anywhere}
 #devices .val{flex:none;max-width:none}
-#v-dom{flex:none}
+#v-dom,#v-dom-main{flex:none}
+.main-list{margin-top:20px}
 .list button.item.add{color:var(--accent)}
 .list button.item.add:after{display:none}
 #s-use-other{display:block;margin:16px auto 0}
@@ -265,6 +266,11 @@ input.switch:focus-visible{box-shadow:0 0 0 2px var(--accent)}
       <a class="btn primary big" id="download" href="https://vpn.davidvinu.de/" target="_blank" rel="noopener" data-t="main.download" hidden></a>
       <button class="btn primary big" id="toggle" type="button"></button>
     </div>
+    <!-- Role model Mullvad VPN / Proton VPN: the tunnel's main setting as a row under the switch,
+         opening the same list as in Settings. -->
+    <div class="list main-list">
+      <button class="item" type="button" id="main-dom"><span data-t="settings.through"></span><span class="val" id="v-dom-main"></span></button>
+    </div>
   </section>
 
   <!-- Settings -->
@@ -303,6 +309,7 @@ input.switch:focus-visible{box-shadow:0 0 0 2px var(--accent)}
     <div class="list">
       <details><summary><span data-t="settings.log"></span></summary><div class="body"><pre id="log"></pre></div></details>
       <label class="item" id="row-auto-update"><span data-t="settings.auto_update"></span><input type="checkbox" class="switch" id="auto-update" role="switch"></label>
+      <label class="item"><span data-t="settings.count_setup"></span><input type="checkbox" class="switch" id="count-setup" role="switch"></label>
       <div class="item"><span data-t="settings.version"></span><span class="small" id="v-ver"></span></div>
     </div>
   </section>
@@ -337,7 +344,7 @@ input.switch:focus-visible{box-shadow:0 0 0 2px var(--accent)}
 const $ = (id) => document.getElementById(id);
 const H = {"X-Uni-VPN": "1", "Content-Type": "application/json"};
 let S = null, view = null, setupDone = false, submitting = false, setupSent = false, domainsShown = false, connectRequested = 0,
-  codeTimer = null, refreshing = false, autoUpdateSaving = false, changing = false, languageSaving = false,
+  codeTimer = null, refreshing = false, autoUpdateSaving = false, countSetupSaving = false, changing = false, languageSaving = false,
   switched = false, domainsBase = "", removeError = null, removeSeen = false, changeWebsites = "", changeFromMain = false, pageCore;
 // Inside the Uni VPN app window (not a browser tab): no page title, no browser context menu.
 if (new URLSearchParams(location.search).has("app")) {
@@ -501,7 +508,8 @@ function render() {
   if (!autoUpdateSaving) $("auto-update").checked = S.auto_update !== false;
   // The Microsoft Store updates its copy itself.
   $("row-auto-update").hidden = S.auto_update === null;
-  $("v-dom").textContent = plural("settings.domain_count", (S.domains || []).length);
+  if (!countSetupSaving) $("count-setup").checked = S.count_setup !== false;
+  $("v-dom").textContent = $("v-dom-main").textContent = plural("settings.domain_count", (S.domains || []).length);
   // Only on change, so a selection in the log survives the next poll.
   const log = (S.log_tail || []).join("\n");
   const box = $("log");
@@ -1266,6 +1274,11 @@ function syncNow() {
   if (S.sync && S.sync.available) send("/api/sync/refresh").then(() => refresh());
 }
 $("open-settings").onclick = openSettings;
+$("main-dom").onclick = () => {
+  openSettings();
+  $("d-dom").open = true;
+  $("d-dom").scrollIntoView({block: "nearest"});
+};
 // An otpauth:// link the app was opened with (the MFA portal's "follow this link", see the
 // native shells): its key goes into the guide, which then shows the test code.
 let offeredKey = "";
@@ -1411,6 +1424,17 @@ $("auto-update").onchange = async () => {
   box.disabled = false;
   if (focused) box.focus();
   autoUpdateSaving = false;
+  refresh();
+};
+$("count-setup").onchange = async () => {
+  const box = $("count-setup"), focused = document.activeElement === box;
+  countSetupSaving = true;
+  box.disabled = true;
+  const r = await send("/api/count-setup", {enabled: box.checked});
+  if (!r.ok) box.checked = !box.checked;
+  box.disabled = false;
+  if (focused) box.focus();
+  countSetupSaving = false;
   refresh();
 };
 $("language").onchange = async () => {

@@ -185,6 +185,8 @@ type Options struct {
 	// on 127.0.0.1 first: the Android and iPhone apps talk to their core only while this file
 	// exists.
 	ReadyFile string
+	// SetupCountURL: where the first connection is counted (setupcount.go); "" sends nothing.
+	SetupCountURL string
 }
 
 type lastError struct {
@@ -243,6 +245,7 @@ type Daemon struct {
 	repairProc    Process
 	reinstall     bool // Repair said reinstall_needed: it stays until the service restarts
 	removing      bool // the app was removed and this program removes itself: no update now
+	countingSetup bool // countSetupLocked's request is on its way
 	http          *httpapi.Server
 	httpWaiting   *httpapi.Server // its port was taken at the start; the ticker tries again
 	heldByOther   bool            // portHeld found another account's program on that port
@@ -764,6 +767,7 @@ func (d *Daemon) Status() (pyjson.Object, error) {
 		"version", Version,
 		"commit", nullable(d.opts.Updater.Installed()),
 		"auto_update", autoUpdateShown(cfg.AutoUpdate),
+		"count_setup", cfg.CountSetup,
 		"language", cfg.Language,
 		"update_pending", nullable(d.opts.Updater.Pending()),
 		"state", string(d.state),
@@ -1230,11 +1234,11 @@ func (d *Daemon) PAC() (string, error) {
 }
 
 // vpnOnlyPortals: universities whose MFA portal opens only on the university network or over
-// the VPN (Heidelberg's URZ, W-HS). Once the device is set up, the rule sends it through Uni VPN,
-// so a new phone's code generator can be added from home, and directly when Uni VPN refuses (a
-// code no longer accepted, Cisco connected): the guide then sends the user to the portal, which
-// opens on campus. Not before the setup: the listed websites wait for it.
-var vpnOnlyPortals = map[string]bool{"heidelberg": true, "w-hs": true}
+// the VPN (Heidelberg's URZ, W-HS, Ulm's kiz since 2026-12-14). Once the device is set up, the
+// rule sends it through Uni VPN, so a new phone's code generator can be added from home, and
+// directly when Uni VPN refuses (a code no longer accepted, Cisco connected): the guide then
+// sends the user to the portal, which opens on campus. Not before the setup: the listed websites wait for it.
+var vpnOnlyPortals = map[string]bool{"heidelberg": true, "w-hs": true, "uni-ulm": true}
 
 // ruleLocked is the proxy rule. The portal comes first, also when the list covers it
 // (uni-heidelberg.de, the help's example): only it goes directly when Uni VPN refuses.
@@ -2514,6 +2518,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		}
 		d.logf(slog.LevelInfo, "Tunnel ready after %.1f s", elapsed(tun.StartedAt(), tun.ReadyAt()))
 		d.set(Connected, messages.Connected)
+		d.countSetupLocked()
 		// What went directly while the VPN was away goes through it now.
 		d.closeDirect()
 		// The "connect now" request is fulfilled. From here on only real use counts, the idle

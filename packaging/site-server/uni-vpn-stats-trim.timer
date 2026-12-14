@@ -1,0 +1,10 @@
+[Unit]
+Description=Empty vpn.davidvinu.de's access log every day
+PartOf=uni-vpn-site.target
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+
+[Install]
+WantedBy=uni-vpn-site.target

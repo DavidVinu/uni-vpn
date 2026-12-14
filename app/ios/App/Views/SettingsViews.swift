@@ -77,6 +77,10 @@ struct SettingsView: View {
                 NavigationLink(value: Screen.language) {
                     LabeledContent(model.t("settings.language"), value: name)
                 }
+                Toggle(model.t("settings.count_setup"), isOn: Binding(
+                    get: { (status["count_setup"] as? NSNumber)?.boolValue ?? true },
+                    set: { on in Task { _ = await model.post("/api/count-setup", ["enabled": on]) } }
+                ))
             }
             Section(model.t("settings.about")) {
                 NavigationLink(model.t("settings.log"), value: Screen.log)

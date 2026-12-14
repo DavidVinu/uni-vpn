@@ -1,0 +1,13 @@
+[Unit]
+Description=GoatCounter: anonymous statistics of vpn.davidvinu.de (dashboard stats.davidvinu.de)
+PartOf=uni-vpn-site.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/goatcounter serve -db sqlite+%h/.local/share/uni-vpn-stats/goatcounter.sqlite3 -listen 127.0.0.1:18098 -tls none -automigrate
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=uni-vpn-site.target
