@@ -1,0 +1,114 @@
+//go:build !windows
+
+package daemon
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DavidVinu/uni-vpn/internal/messages"
+)
+
+// restartLater: a new core some minutes later (a reboot, a login), in a later code window.
+func (h *harness) restartLater() *Daemon {
+	h.t.Helper()
+	h.d.Stop()
+	<-h.done
+	h.d = nil
+	h.wallOffset.Add(60)
+	return h.start(nil)
+}
+
+// refusedAfterUse: a page load ends refused, with no sign-in still running.
+func (h *harness) refusedAfterUse(d *Daemon) {
+	h.t.Helper()
+	readEOF(h.t, h.client(), 10*time.Second)
+	if !waitFor(5*time.Second, func() bool { s, _ := d.snapshot(); return s == AuthFailed }) {
+		h.t.Fatal(d.StateName())
+	}
+	time.Sleep(300 * time.Millisecond)
+}
+
+// XA-1: a dead code secret (a new token in the portal) costs the first core its try and the
+// retry with the next code, the next core one try, and then no more until the secret changes.
+func TestADeadCodeSecretStopsAfterTheSecondCore(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "totp_rejected")
+	d := h.start(nil)
+	h.refusedAfterUse(d)
+	counts := []int{len(h.pwLines())}
+	for i := 0; i < 4; i++ {
+		d = h.restartLater()
+		h.refusedAfterUse(d)
+		counts = append(counts, len(h.pwLines()))
+	}
+	if _, m := d.snapshot(); m != messages.TOTPRejected {
+		t.Fatal(m.ID)
+	}
+	if counts[1] > counts[0]+1 || counts[4] != counts[1] {
+		t.Fatalf("refused sign-ins after each core: %v", counts)
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.tokenDir, codeRefusedName)); len(b) == 0 ||
+		strings.Contains(string(b), "GEZDGNBVGY3TQOJQ") {
+		t.Fatalf("note %q", b)
+	}
+}
+
+// XA-1: the note never blocks a working secret. Another secret (stored by the phone app while
+// the core was away) signs in at once, and the sign-in removes the note.
+func TestANewCodeSecretSignsInAfterTheNote(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "totp_rejected")
+	d := h.start(nil)
+	h.refusedAfterUse(d)
+	d = h.restartLater()
+	h.refusedAfterUse(d)
+	n := len(h.pwLines())
+	t.Setenv("FAKE_MODE", "ok")
+	h.mu.Lock()
+	h.totp = []byte("base32:JBSWY3DPEHPK3PXP")
+	h.mu.Unlock()
+	d = h.restartLater()
+	readEOF(t, h.client(), 10*time.Second)
+	if !waitFor(5*time.Second, func() bool { return strings.Contains(h.logs.String(), "Tunnel ready") }) {
+		s, m := d.snapshot()
+		t.Fatalf("%s (%s)", s, m.ID)
+	}
+	if len(h.pwLines()) != n+1 {
+		t.Fatal(len(h.pwLines()) - n)
+	}
+	if exists(filepath.Join(h.tokenDir, codeRefusedName)) {
+		t.Fatal("note left")
+	}
+}
+
+// XA-1: Try again after the code was filed as refused sends one code, not two.
+func TestTryAgainAfterARefusedCodeTriesOnce(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "totp_rejected")
+	d := h.start(nil)
+	h.refusedAfterUse(d)
+	d = h.restartLater()
+	h.refusedAfterUse(d)
+	n := len(h.pwLines())
+	h.wallOffset.Add(60)
+	d.RequestConnect()
+	if !waitFor(5*time.Second, func() bool { return len(h.pwLines()) > n }) {
+		t.Fatal("not tried")
+	}
+	if !waitFor(5*time.Second, func() bool { s, _ := d.snapshot(); return s == AuthFailed }) {
+		t.Fatal(d.StateName())
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := len(h.pwLines()); got != n+1 {
+		t.Fatal(got - n)
+	}
+	// A correct code then signs in.
+	t.Setenv("FAKE_MODE", "ok")
+	h.wallOffset.Add(60)
+	d.RequestConnect()
+	waitState(t, d, Connected)
+}

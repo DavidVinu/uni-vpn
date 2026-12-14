@@ -1141,6 +1141,36 @@ func (d *Daemon) signedInSince() bool {
 	return err == nil && signedIn.ModTime().After(refused.ModTime())
 }
 
+// codeRefusedName notes that the gateway refused the code from the stored secret: "1" by a core
+// that also tried the next code, "2" by the next core too, which is then refused for good.
+// privacyIDEA counts each refused code against all of the user's tokens and locks them after
+// about ten. It holds a hash of the account and the secret, never the secret: another secret
+// makes it void.
+const codeRefusedName = "code-refused"
+
+func (d *Daemon) codeFingerprint(secret string) string {
+	sum := sha256.Sum256([]byte("uni-vpn code-refused\n" + d.cfg.User + "\n" + d.cfg.Host + "\n" + secret))
+	return hex.EncodeToString(sum[:16])
+}
+
+// codeRefusedBefore: how many cores in a row the gateway refused this secret's code (0 to 2).
+func (d *Daemon) codeRefusedBefore(secret string) int {
+	b, err := os.ReadFile(filepath.Join(d.opts.TokenDir, codeRefusedName))
+	if err != nil {
+		return 0
+	}
+	sum, times, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+	if n, err := strconv.Atoi(times); err == nil && sum == d.codeFingerprint(secret) {
+		return min(max(n, 0), 2)
+	}
+	return 0
+}
+
+func (d *Daemon) noteCodeRefused(secret string, times int) {
+	_ = os.WriteFile(filepath.Join(d.opts.TokenDir, codeRefusedName),
+		[]byte(d.codeFingerprint(secret)+"\n"+strconv.Itoa(times)), 0o600)
+}
+
 // otpStepName keeps the last used code window for the next core in the state folder.
 const otpStepName = "otp-step"
 
@@ -2262,6 +2292,16 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			}
 			continue
 		}
+		codeRefused := 0
+		if _, once := tunnel.IsOnce(secret); secret != "" && !once {
+			codeRefused = d.codeRefusedBefore(secret)
+		}
+		if codeRefused >= 2 && !d.explicit {
+			// Refused by the last two cores: only a click or another secret tries it again.
+			d.logf(slog.LevelInfo, "The one-time code was refused before, waiting for a new secret")
+			d.final(AuthFailed, messages.TOTPRejected)
+			return
+		}
 		d.set(Connecting, messages.Connecting)
 		tun, err := d.opts.TunnelFactory()
 		if err == nil {
@@ -2375,7 +2415,9 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 				// password signed in before.
 				codeOnly := message == messages.TOTPRejected ||
 					message == messages.AppendRejected && d.signedIn == [2]int{generation + 1, account + 1}
-				if _, once := tunnel.IsOnce(secret); codeOnly && freshCode && !once && !d.totpRetried {
+				// Not when the last core was refused too: one code per core then.
+				_, once := tunnel.IsOnce(secret)
+				if codeOnly && freshCode && !once && !d.totpRetried && codeRefused == 0 {
 					d.totpRetried = true
 					d.logf(slog.LevelInfo, "One-time code rejected, trying once more with the next one")
 					continue
@@ -2388,6 +2430,9 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 				if passwordRefused(message) {
 					_ = os.WriteFile(filepath.Join(d.opts.TokenDir, credentials.RefusedName),
 						[]byte(d.cfg.User+"\n"+d.cfg.Host+"\n"+message.Text), 0o600)
+				}
+				if message == messages.TOTPRejected && !once {
+					d.noteCodeRefused(secret, min(codeRefused+1, 2))
 				}
 				d.final(state, message)
 				return
@@ -2412,6 +2457,9 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		d.lockedAgain, d.triesOver = false, false
 		_ = os.WriteFile(filepath.Join(d.opts.TokenDir, signedInName), []byte(d.cfg.User+"\n"+d.cfg.Host), 0o600)
 		d.forgetRefusal()
+		if _, once := tunnel.IsOnce(secret); !once {
+			_ = os.Remove(filepath.Join(d.opts.TokenDir, codeRefusedName))
+		}
 		d.logf(slog.LevelInfo, "Tunnel ready after %.1f s", elapsed(tun.StartedAt(), tun.ReadyAt()))
 		d.set(Connected, messages.Connected)
 		// What went directly while the VPN was away goes through it now.
