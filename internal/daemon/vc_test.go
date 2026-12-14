@@ -49,6 +49,9 @@ func TestRefusalSurvivesABusySocksPort(t *testing.T) {
 func TestSetupScreenKeepsTheRetryBound(t *testing.T) {
 	h := newHarness(t)
 	h.cfg.MFA = "duo_push"
+	// The click's own demand window ends before the last back-off, as in
+	// TestAConnectClickEndsAfterTheBackoff: a fast runner would sign in once more.
+	h.cfg.DemandWindow = 0.05
 	t.Setenv("FAKE_MODE", "cstp_503")
 	d := h.start(nil)
 	d.RequestConnect()
