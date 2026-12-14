@@ -130,6 +130,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // On screen, Android lets the app start the VPN that its last process left on.
+        UniVpnService.restore(this)
         // Back from Android's VPN settings: "Block connections without VPN" may have changed.
         UniVpnService.refresh(this)
     }

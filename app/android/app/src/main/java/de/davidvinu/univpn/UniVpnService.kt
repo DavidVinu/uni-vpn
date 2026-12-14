@@ -279,6 +279,26 @@ class UniVpnService : VpnService() {
         private fun want(context: Context, on: Boolean) =
             context.getSharedPreferences("vpn", Context.MODE_PRIVATE).edit { putBoolean("on", on) }
 
+        /**
+         * Android does not restart this service after it ended the app's process (low memory,
+         * a crash): Android's own VPN code lets go of the service as the VPN's interface goes,
+         * before START_STICKY could bring it back. The VPN the user left on comes back with the
+         * app's next process (the tile, the widget, the app opened) instead of staying off.
+         */
+        fun restore(context: Context) {
+            if (!shouldRestore(wanted(context), running.value, context.core.setupDone, VpnService.prepare(context) == null)) return
+            try {
+                start(context)
+            } catch (e: IllegalStateException) {
+                // Android 12 and later refuse a start from the background: the app's next
+                // visit, the tile or the widget brings it back.
+                Log.w("uni-vpn", "VPN not turned back on yet", e)
+            }
+        }
+
+        internal fun shouldRestore(wanted: Boolean, running: Boolean, setupDone: Boolean, prepared: Boolean) =
+            wanted && !running && setupDone && prepared
+
         /** Call only after VpnService.prepare returned null. */
         fun start(context: Context) {
             context.startForegroundService(Intent(context, UniVpnService::class.java))

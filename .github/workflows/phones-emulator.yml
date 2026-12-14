@@ -352,7 +352,9 @@ jobs:
 
 
           def vpn_on():
-              return "isForeground=true" in sh(f"dumpsys activity services {PKG}/.UniVpnService")
+              # A record of a service whose process died stays listed (app=null): not on.
+              out = sh(f"dumpsys activity services {PKG}/.UniVpnService")
+              return "isForeground=true" in out and "app=ProcessRecord" in out
 
 
           def wait_vpn(on, timeout=30):
@@ -638,17 +640,22 @@ jobs:
               check("en-settings")
               turned("settings")
               for row, expect, name in ((EN["language"], "English", "language"), (EN["log"], None, "log"),
-                                        (EN["licenses"], "uni-vpn", "licenses")):
+                                        (EN["licenses"], "openconnect", "licenses")):
                   if not tap_text(row, timeout=10, exact=True):
                       problem(f"no {row!r} row in Settings")
                       continue
                   if not gone(settings_marker) or (expect and wait_for(expect, timeout=10) is None):
                       problem(f"{name} did not open")
+                      check(f"en-{name}-not-opened")
+                      # Back to Settings, so the next rows are still tried from there.
+                      if find(dump(), settings_marker, exact=True) is None:
+                          back()
                       continue
                   check(f"en-{name}")
                   turned(name)
                   if name == "licenses":
-                      lic = wait_for("uni-vpn", timeout=5)
+                      # Sorted by name: openconnect is on screen, uni-vpn (the last) is not.
+                      lic = wait_for("openconnect", timeout=5, exact=True)
                       if lic is not None:
                           tap(lic)
                           check("en-license-text")
@@ -717,10 +724,17 @@ jobs:
               orphans = [p for p in pid("libunivpn.so") if p in core]
               if orphans:
                   warn(f"the core outlived the killed app for 5 s (pid {orphans})")
-              # START_STICKY: Android starts the service again, which must come back to foreground.
-              if not wait_vpn(True, 90):
-                  problem("the VPN did not come back after Android ended the app (START_STICKY restart)")
-              else:
+              # START_STICKY does not bring a VPN service back from SIGKILL: Android's VPN code
+              # unbinds it as tun0 goes, before the process death is handled, so no restart is
+              # scheduled. The app's next process (here the tile's, which Android restarts) turns
+              # it back on where Android allows a start from the background (up to Android 11);
+              # opening the app must turn it back on everywhere, without a prompt.
+              if not wait_vpn(True, 30):
+                  log("the VPN is not back on its own after 30 s (Android 12 and later: expected)")
+                  launch()
+                  if not wait_vpn(True, 30):
+                      problem("the VPN the user left on stayed off after Android ended the app, also once the app was opened")
+              if vpn_on():
                   time.sleep(10)
                   if "proxy.pac" not in sh("dumpsys connectivity"):
                       problem("after the restart the VPN carries no proxy rule")
@@ -728,7 +742,9 @@ jobs:
                       problem(f"cores after the restart: {pid('libunivpn.so')}")
               crashes("process death with VPN")
               launch()
-              check("en-after-kill-with-vpn")
+              root = check("en-after-kill-with-vpn")
+              if any(n.get("package") == "com.android.vpndialogs" for n in nodes(root)):
+                  problem("opening the app after Android ended it asked for the VPN permission again")
 
 
           def widget():
