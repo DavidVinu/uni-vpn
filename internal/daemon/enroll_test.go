@@ -592,6 +592,26 @@ func TestTokenNamedAfterTheDevice(t *testing.T) {
 	}
 }
 
+// R9C-L4: the code's age does not follow the wall clock: two minutes offline, then a clock set
+// back by two minutes (NTP once the network is back) still drop it.
+func TestEnrollDropsAnOldCodeAfterTheClockWentBack(t *testing.T) {
+	h, _, d := enrollHarness(t)
+	h.probeResult.Store(false)
+	if err := d.Enroll("123456", false); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, d, Offline)
+	h.monoOffset.Add(120)
+	h.probeResult.Store(true)
+	if key := waitEnroll(t, d, EnrollFailed); key != "enroll.failed" {
+		t.Fatal(key)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := h.pwLines(); slices.Contains(got, "123456") {
+		t.Fatal("the stale code was sent", got)
+	}
+}
+
 // XD-6: a code typed while offline is not sent minutes later when the network is back: long
 // expired, the gateway would count one more failure. The setup asks for a new code.
 func TestEnrollDropsACodeTypedLongAgo(t *testing.T) {

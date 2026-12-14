@@ -260,6 +260,7 @@ type Daemon struct {
 	enrollJob    *enrollJob
 	onceCode     string
 	onceCodeWall float64 // when it was typed
+	onceCodeAt   float64 // the same on the monotonic clock: a clock set back does not make it younger
 	// offlineAt is when the last probe found no network. A page load probes again only
 	// offlineRecheck seconds later, so a page with many requests does not probe for each one.
 	offlineAt      float64
@@ -2241,9 +2242,10 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			}
 			return
 		}
-		if d.onceCode != "" && d.wall()-d.onceCodeWall > onceCodeLife {
+		if d.onceCode != "" && (d.wall()-d.onceCodeWall > onceCodeLife || d.mono()-d.onceCodeAt > onceCodeLife) {
 			// Typed long ago (offline meanwhile, Cisco in the way): expired, and the gateway
-			// would count one more failure. The setup asks for a new one.
+			// would count one more failure. The setup asks for a new one. Old by either clock:
+			// the monotonic one stops while the computer sleeps, the wall clock can be set back.
 			d.logf(slog.LevelInfo, "The typed one-time code is too old, not sending it")
 			d.onceCode = ""
 			d.explicit = false

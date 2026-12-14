@@ -63,6 +63,7 @@ type harness struct {
 	domainsPath string
 	logs        *syncBuffer
 	wallOffset  atomic.Int64 // seconds added to the wall clock (Python mocks time.time)
+	monoOffset  atomic.Int64 // seconds added to the monotonic clock
 	probeResult atomic.Bool
 	unversioned atomic.Bool
 	covered     atomic.Int64 // ProxyCover calls
@@ -225,6 +226,8 @@ func (h *harness) start(edit func(*Options), before ...func(*Daemon)) *Daemon {
 	log := slog.New(slog.NewTextHandler(io.MultiWriter(h.logs), &slog.HandlerOptions{Level: slog.LevelInfo}))
 	d := New(h.cfg, log, opts)
 	d.wall = func() float64 { return float64(time.Now().UnixNano())/1e9 + float64(h.wallOffset.Load()) }
+	mono := d.mono
+	d.mono = func() float64 { return mono() + float64(h.monoOffset.Load()) }
 	// The tests reconnect every second; really waiting for the next one-time code window
 	// (up to 30 s) would slow them down. Only the OTP tests use the original.
 	d.otpWait = func(float64) float64 { return 0 }

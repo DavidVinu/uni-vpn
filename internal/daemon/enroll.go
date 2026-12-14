@@ -126,7 +126,7 @@ func (d *Daemon) startEnrollLocked(code, portal string) {
 		job.codes <- code
 		job.stage = EnrollWorking
 	} else {
-		d.onceCode, d.onceCodeWall = code, d.wall()
+		d.onceCode, d.onceCodeWall, d.onceCodeAt = code, d.wall(), d.mono()
 		if d.state.final() {
 			// The last attempt's verdict (a refused code, say) is not this code's: runEnroll may
 			// look before the connect starts.
