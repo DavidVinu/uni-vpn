@@ -35,8 +35,9 @@ const (
 // SyncUser is the account name of the KindSync entry: one per device, not per university ID.
 const SyncUser = "device"
 
-// RefusedName is the file in the state folder that names the account whose password the
-// gateway refused: the next core does not send it again. Storing a new password removes it.
+// RefusedName is the file in the state folder that names the account whose password (or
+// stored code secret) the gateway refused: the next core does not send it again. Storing a new
+// password or secret removes it.
 const RefusedName = "password-refused"
 
 const (

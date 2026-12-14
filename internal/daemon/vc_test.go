@@ -116,3 +116,41 @@ func TestSleepDuringConnectIsNotADisconnect(t *testing.T) {
 		t.Fatal(s, m.ID)
 	}
 }
+
+// VC-4: a one-time code refused for good (the secret is dead after a new token in the portal)
+// is kept like a refused password: a new core does not send it again. A new secret clears it.
+func TestRejectedCodeKeptAcrossRestarts(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "totp_rejected")
+	d := h.start(nil)
+	readEOF(t, h.client(), 10*time.Second)
+	waitState(t, d, AuthFailed)
+	time.Sleep(300 * time.Millisecond)
+	if _, m := d.snapshot(); m != messages.TOTPRejected {
+		t.Fatal(m.ID)
+	}
+	n := len(h.pwLines())
+	for i := 0; i < 3; i++ {
+		d.Stop()
+		<-h.done
+		h.d = nil
+		d = h.start(nil)
+		if s, m := d.snapshot(); s != AuthFailed || m != messages.TOTPRejected {
+			t.Fatal(s, m.ID)
+		}
+		readEOF(t, h.client(), 10*time.Second)
+		time.Sleep(300 * time.Millisecond)
+	}
+	if got := len(h.pwLines()); got != n {
+		t.Fatalf("first core %d sign-ins, after 3 restarts %d", n, got)
+	}
+	// A new secret is tried.
+	t.Setenv("FAKE_MODE", "ok")
+	if err := d.SetTOTP("JBSWY3DPEHPK3PXP"); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, d, Connected)
+	if _, err := os.Stat(filepath.Join(h.tokenDir, credentials.RefusedName)); err == nil {
+		t.Fatal("refusal left")
+	}
+}
