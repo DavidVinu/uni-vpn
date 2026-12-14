@@ -143,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var program: String?
     var seen: String?
     var restarting = false
+    var failed: String?  // the program that did not open: tried again after the next update
     var setupStarted = false
     var askedBackground = false
     var askedGuard = false
@@ -514,10 +515,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // After an update the new version takes over without a window, once this one's window is
     // closed (Chrome, Tailscale). The same file twice in a row: the update is complete.
     func restartIfUpdated() {
-        let app = currentApp()
-        let now = stamp(app)
+        var app = currentApp()
         let me = resolved(Bundle.main.bundlePath)
-        let changed = now != nil && (app != me || now != program) && now == seen
+        // A rollback removed the updated app this one runs from: the installed one takes over.
+        if app == me && stamp(me) == nil { app = resolved("/Applications/Uni VPN.app") }
+        let now = stamp(app)
+        let changed = now != nil && (app != me || now != program) && now == seen && now != failed
         seen = now
         guard changed, !restarting, !windowOpen else { return }
         restarting = true
@@ -529,8 +532,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             DispatchQueue.main.async {
                 if started != nil { exit(0) }
                 // Stays as it is; tried again after the next update.
-                self.program = now
-                self.restarting = app != me
+                self.failed = now
+                self.restarting = false
             }
         }
     }
