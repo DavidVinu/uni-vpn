@@ -101,10 +101,11 @@ Settings it could not read are read again at the next look.
   `sysproxy.GuardVersion`, which is raised with every change to the guard that must reach every
   Mac): setup and Repair install it before the service starts, with one administrator's
   password (the same macOS dialog as SX-2): `uni-vpn-core guard install` of the account's own
-  copy, as root. There a standard account, which cannot switch the rule off itself, connects
-  only after that Repair: the app says so (`msg.guard_missing`) and offers the button. An
-  administrator's account keeps working as before (it can switch the rule off) until its next
-  Repair or .pkg.
+  copy, as root. Where the guard is missing or older than `sysproxy.GuardSafeVersion` (raised
+  only when an older guard lets another account's program take the rule), a standard account,
+  which cannot switch the rule off itself, connects only after that Repair: the app says so
+  (`msg.guard_missing`) and offers the button. Otherwise, and on an administrator's account,
+  everything keeps working with the older guard until the next Repair or .pkg.
 - Switched off under System Settings, General, Login Items ("Allow in the Background"), the
   guard cannot start, and Repair cannot help: the Mac app says so (`menu.guard_off`) and opens
   that page for an administrator.

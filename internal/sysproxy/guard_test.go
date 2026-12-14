@@ -318,3 +318,20 @@ func TestRestoreLeavesAnotherToolsRuleOnAServiceBackedUpAsUnset(t *testing.T) {
 		t.Errorf("another tool's rule is switched off: %v %v", e.cmds, changes(r))
 	}
 }
+
+// A guard from before version 2 still keeps a standard account connecting.
+func TestGuardSafeAcceptsTheFirstVersion(t *testing.T) {
+	for v, want := range map[string]bool{"1": true, "2": true, "x": false} {
+		answer := v
+		ask := func(string) (string, error) { return answer, nil }
+		if got := GuardSafe(ask); got != want {
+			t.Errorf("%s: %v", v, got)
+		}
+		if _, current := GuardState(ask); current != (v == "2") {
+			t.Errorf("%s: current %v", v, current)
+		}
+	}
+	if GuardSafe(nil) {
+		t.Error("no guard")
+	}
+}

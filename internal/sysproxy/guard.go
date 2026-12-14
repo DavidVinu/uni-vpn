@@ -19,9 +19,13 @@ const GuardSocket = "/var/run/de.davidvinu.uni-vpn.guard.sock"
 
 // GuardVersion is what the guard does: raise it with every change to internal/guard, so that
 // setup and Repair put the newer guard in place (it comes only with the .pkg or an
-// administrator's password, never with the automatic updates) and a standard account asks for
-// Repair until then (daemon Unguarded). 2: another tool's address switched off gets ours.
+// administrator's password, never with the automatic updates). 2: another tool's address
+// switched off gets ours.
 const GuardVersion = 2
+
+// GuardSafeVersion is the oldest guard a standard account connects with (daemon Unguarded):
+// raise it only when an older guard lets another account's program take the rule.
+const GuardSafeVersion = 1
 
 // GuardClient sends one request to the guard and returns its answer ("on V", "off", "held").
 type GuardClient func(request string) (string, error)
@@ -29,15 +33,30 @@ type GuardClient func(request string) (string, error)
 // GuardState: running, the guard answers; current, it is at least GuardVersion. One that does
 // not know "version" is older.
 func GuardState(ask GuardClient) (running, current bool) {
+	running, n := guardNumber(ask)
+	return running, n >= GuardVersion
+}
+
+// GuardSafe: the guard runs and is at least GuardSafeVersion.
+func GuardSafe(ask GuardClient) bool {
+	_, n := guardNumber(ask)
+	return n >= GuardSafeVersion
+}
+
+// guardNumber is 0 for a guard that does not know "version" (or does not run).
+func guardNumber(ask GuardClient) (running bool, n int) {
 	if ask == nil {
-		return false, false
+		return false, 0
 	}
 	if v, err := ask("version"); err == nil {
 		n, err := strconv.Atoi(v)
-		return true, err == nil && n >= GuardVersion
+		if err != nil {
+			n = 0
+		}
+		return true, n
 	}
 	_, err := ask("state")
-	return err == nil, false
+	return err == nil, 0
 }
 
 // AskGuard is the GuardClient of this Mac.
