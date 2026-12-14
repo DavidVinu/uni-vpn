@@ -2479,7 +2479,10 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			continue
 		}
 
-		d.failures, d.totpRetried, d.signedIn = 0, false, [2]int{generation + 1, account + 1}
+		// failures is reset only by a tunnel that stayed up (below): one that the gateway ends
+		// right away (another device's sign-in) keeps the back-off growing.
+		d.totpRetried, d.signedIn = false, [2]int{generation + 1, account + 1}
+		readyAt := d.mono()
 		d.lockedAgain, d.triesOver = false, false
 		_ = os.WriteFile(filepath.Join(d.opts.TokenDir, signedInName), []byte(d.cfg.User+"\n"+d.cfg.Host), 0o600)
 		d.forgetRefusal()
@@ -2504,11 +2507,15 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			return
 		}
 		d.tun = nil
+		if d.mono()-readyAt >= stableAfter {
+			d.failures = 0
+		}
 		d.unlocked(d.closeAll)
 		if ctx.Err() != nil {
 			return
 		}
 		if tun.StoppedByUs() {
+			d.failures = 0
 			d.afterStop(true)
 			continue // a RequestConnect in the meantime takes effect via hasDemand()
 		}
@@ -2541,6 +2548,10 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		d.set(Idle, messages.NotConnected)
 	}
 }
+
+// stableAfter: seconds a tunnel has to stay up before its end counts as a fresh start for the
+// back-off.
+const stableAfter = 60
 
 func elapsed(start, ready time.Time) float64 {
 	if start.IsZero() || ready.IsZero() {

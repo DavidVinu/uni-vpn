@@ -401,6 +401,25 @@ func TestTunnelDiesWithDemandReconnects(t *testing.T) {
 	}
 }
 
+// A gateway that ends every session right after it starts (another device of the same account
+// signing in) must not get a sign-in (a Duo push) every few seconds while a browser is in use:
+// the back-off grows as it does for a sign-in that fails.
+func TestTunnelThatDropsRightAfterReadyBacksOff(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "exit_after_ready")
+	t.Setenv("FAKE_EXIT_AFTER", "0.3")
+	h.cfg.DemandWindow, h.cfg.IdleMinutes = 30, 15
+	h.cfg.Backoff = []float64{0.5, 3, 10}
+	h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	time.Sleep(6 * time.Second)
+	if n := len(h.pwLines()); n > 3 {
+		t.Fatalf("%d sign-ins in 6 s with back-off 0.5, 3, 10 s", n)
+	}
+}
+
 func TestTunnelDiesWithoutDemandGoesIdle(t *testing.T) {
 	h := newHarness(t)
 	t.Setenv("FAKE_MODE", "exit_after_ready")
