@@ -1639,3 +1639,32 @@ func TestMacUninstallKeepsTheUsersOff(t *testing.T) {
 		t.Fatal(got, r.calls)
 	}
 }
+
+// XA-3: 0.0.0.0, [::] and 127.1 are this computer too.
+func TestOtherLocalCountsEveryFormOfThisComputer(t *testing.T) {
+	for u, want := range map[string]bool{
+		"http://127.0.0.1:33331/commands/pac": true, "http://localhost:33331/commands/pac": true,
+		"http://[::1]:33331/pac": true, "http://0.0.0.0:33331/commands/pac": true, "http://[::]:33331/pac": true,
+		"http://127.1:33331/pac": true, "http://127.0.1:33331/pac": true, "http://127.5.0.9:1/x": true,
+		"http://192.168.1.5:33331/commands/pac": false, "http://wpad.corp/proxy.pac": false, "http://128.1:1/x": false,
+		"http://127.1.example.com/x": false, "file:///home/u/proxy.pac": false, "http://127.0.0.1:1081/proxy.pac?v=5": false,
+	} {
+		if OtherLocal(u) != want {
+			t.Errorf("%s: OtherLocal %v", u, !want)
+		}
+	}
+	// A dead manual proxy at 0.0.0.0 is not put back; it is asked at the address dialled.
+	for host, dial := range map[string]string{"0.0.0.0": "0.0.0.0:7897", "127.1": "127.0.0.1:7897"} {
+		g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'manual'",
+			"org.gnome.system.proxy.http host": "'" + host + "'", "org.gnome.system.proxy.http port": "7897"}}
+		backup := tempBackup(t, "b.json")
+		s := gnome(g.run)
+		var asked []string
+		s.Listening = func(addr string) bool { asked = append(asked, addr); return false }
+		s.Install(1081, backup)
+		s.Uninstall(backup)
+		if g.keys["org.gnome.system.proxy mode"] != "'none'" || !slices.Contains(asked, dial) {
+			t.Errorf("%s: mode %s, asked %v", host, g.keys["org.gnome.system.proxy mode"], asked)
+		}
+	}
+}
