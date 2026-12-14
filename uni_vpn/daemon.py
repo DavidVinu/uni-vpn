@@ -638,6 +638,12 @@ class Daemon:
                     self.log.error("openconnect exited with code %s", tunnel.returncode)
                     state, message = State.error, M.CONNECT_FAILED
                 self.tunnel = None
+                if unis.gateway_retired(cfg.host, unis.clock()):
+                    # Its university switched it off: what still answers there (a web page) is
+                    # no password or network problem.
+                    self.log.info("Not connected (%s); the gateway is retired", message)
+                    self._final(State.error, M.GATEWAY_RETIRED)
+                    return
                 if state == State.auth_failed:
                     self._final(state, message)
                     return

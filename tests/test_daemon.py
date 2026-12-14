@@ -534,6 +534,18 @@ class FailureTests(DaemonHarness):
             await wait_state(d, dm.State.error)
         self.assertIs(d.message, messages.GATEWAY_RETIRED)
 
+    async def test_retired_gateway_that_still_answers_says_so(self):
+        # After its day a gateway host that still answers (a web page): not "check the
+        # password".
+        self.cfg.host = "connect.tamu.edu"
+        os.environ["FAKE_MODE"] = "auth_fail"
+        texas = timezone(timedelta(hours=-6))
+        with mock.patch.object(dm.unis, "clock", lambda: datetime(2026, 12, 24, 12, 0, tzinfo=texas)):
+            d = await self.start_daemon()
+            await d.request_connect()
+            await asyncio.sleep(3)
+        self.assertIs(d.message, messages.GATEWAY_RETIRED)
+
     async def test_retiring_gateway_before_its_day_is_no_internet(self):
         self.cfg.host = "connect.tamu.edu"
         self.probe_result = False
