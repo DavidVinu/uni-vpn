@@ -1420,4 +1420,26 @@ func TestLinuxReinstateKeepsTheBackup(t *testing.T) {
 	if g.gnome() != "'auto' 'http://wpad.corp/proxy.pac'" {
 		t.Errorf("after uninstall: %s", g.gnome())
 	}
+	// A manual proxy the user set meanwhile is their latest choice still.
+	gnome(g.run).Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'manual'"
+	s.Install(1081, backup)
+	if got := readBackup(t, backup); !strings.Contains(got, `"manual"`) {
+		t.Errorf("the manual proxy is not backed up: %s", got)
+	}
+}
+
+// Cover's reinstall after another tool's "off" keeps the user's own setting in the backup.
+func TestLinuxCoverKeepsTheBackup(t *testing.T) {
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'",
+		"org.gnome.system.proxy autoconfig-url": "'http://wpad.corp/proxy.pac'"}}
+	backup := tempBackup(t, "b.json")
+	s := gnome(g.run)
+	s.Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	g.keys["org.gnome.system.proxy autoconfig-url"] = "'http://127.0.0.1:33331/commands/pac'"
+	s.Cover(1081, backup)
+	if got := readBackup(t, backup); !strings.Contains(got, "wpad.corp") || s.State(1081) != "ok" {
+		t.Errorf("backup %s, %s", got, g.gnome())
+	}
 }

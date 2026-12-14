@@ -100,8 +100,8 @@ type System struct {
 	// rule on and off, Install, Uninstall, Refresh, Cover and Withdraw only tell it.
 	Guard GuardClient
 	// Withdrawn: our Withdraw switched the rule off, or setup left it off (WithdrawnName).
-	// Install then keeps the backup (the setting now is the withdraw's, not the user's
-	// choice), and Uninstall on Windows restores the backup over an empty setting.
+	// Install then keeps the backup where the setting is a withdraw's, not the user's choice,
+	// and Uninstall on Windows restores the backup over an empty setting.
 	Withdrawn bool
 }
 
@@ -648,18 +648,21 @@ func backUpNew(backup string, now *Snapshot, httpPort int, keep func(Service) bo
 
 // backUpLatest writes the GNOME and KDE settings in now that are not our rule over the backup's:
 // they are the user's latest choice (a manual proxy set since the install, which replaced
-// ours). Errors are ignored.
-func backUpLatest(backup string, now *Snapshot, httpPort int) {
+// ours). Not one switched off with another tool's address (Cover's), and while withdrawn not
+// one switched off with ours (a withdraw by a core from before round 5). Errors are ignored.
+func backUpLatest(backup string, now *Snapshot, httpPort int, withdrawn bool) {
 	saved := loadBackup(backup)
 	if saved == nil {
 		return
 	}
+	ours := func(url string) bool { return IsOurs(url, httpPort) || LooksOurs(url) }
+	notChosen := func(off bool, url string) bool { return off && url != "" && (!ours(url) || withdrawn) }
 	latest, changed := now.withoutOurs(httpPort), false
-	if g := now.GNOME; g != nil && !(g.Mode == "auto" && (IsOurs(g.URL, httpPort) || LooksOurs(g.URL))) &&
+	if g := now.GNOME; g != nil && !(g.Mode == "auto" && ours(g.URL)) && !notChosen(g.Mode == "none", g.URL) &&
 		(saved.GNOME == nil || *saved.GNOME != *latest.GNOME) {
 		saved.GNOME, changed = latest.GNOME, true
 	}
-	if k := now.KDE; k != nil && !(k.Type == KDEPAC && (IsOurs(k.URL, httpPort) || LooksOurs(k.URL))) &&
+	if k := now.KDE; k != nil && !(k.Type == KDEPAC && ours(k.URL)) && !notChosen(k.Type == "" || k.Type == "0", k.URL) &&
 		(saved.KDE == nil || *saved.KDE != *latest.KDE) {
 		saved.KDE, changed = latest.KDE, true
 	}
@@ -832,8 +835,8 @@ func (s *System) Install(httpPort int, backup string) (string, error) {
 	} else {
 		// Repair, or the installer again: macOS services added since are backed up too.
 		backUpNew(backup, before, httpPort, func(Service) bool { return true })
-		if s.linux() && !s.Withdrawn {
-			backUpLatest(backup, before, httpPort)
+		if s.linux() {
+			backUpLatest(backup, before, httpPort, s.Withdrawn)
 		}
 	}
 	if s.guarded() && before.Mac != nil {
