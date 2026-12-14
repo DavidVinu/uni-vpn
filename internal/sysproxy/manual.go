@@ -241,7 +241,7 @@ func (s *System) linuxManual(backup string) *pac.Upstream {
 			}))
 		}
 		if kdeWas("1") {
-			return s.kdeManual()
+			return s.kdeManual(true)
 		}
 		if kdeWas(KDEEnv) {
 			return s.envManual()
@@ -257,6 +257,11 @@ func (s *System) linuxManual(backup string) *pac.Upstream {
 		}
 		return nil
 	}
+	return s.gnomeServers()
+}
+
+// gnomeServers: GNOME's manual servers, in use or not.
+func (s *System) gnomeServers() *pac.Upstream {
 	get := func(scheme, key string) string {
 		r, err := s.read("gsettings", "get", Schema+"."+scheme, key)
 		if err != nil || r.Code != 0 {
@@ -402,9 +407,10 @@ func wasManual(backup string, manual func(*Snapshot) bool) bool {
 	return saved != nil && manual(saved)
 }
 
-// kdeManual reads kioslaverc's servers ("http://host 8080" or "http://host:8080").
-func (s *System) kdeManual() *pac.Upstream {
-	read, _, ok := s.kdeTools(true)
+// kdeManual reads kioslaverc's servers ("http://host 8080" or "http://host:8080"), outside a
+// KDE desktop too unless desktopOnly.
+func (s *System) kdeManual(desktopOnly bool) *pac.Upstream {
+	read, _, ok := s.kdeTools(desktopOnly)
 	if !ok {
 		return nil
 	}
@@ -432,4 +438,50 @@ func (s *System) kdeManual() *pac.Upstream {
 	}
 	return upstream(proxyTo(server("httpProxy")), proxyTo(server("httpsProxy")), socksTo(server("socksProxy")),
 		strings.Split(get("NoProxyFor"), ","))
+}
+
+// loopback: host is this computer.
+func loopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+// listening: something takes connections at addr ("host:port").
+func (s *System) listening(addr string) bool {
+	if s.Listening != nil {
+		return s.Listening(addr)
+	}
+	c, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// deadLocal: every server of up is at this computer and none takes connections: a proxy app
+// that is gone (Clash Verge Rev's 127.0.0.1:7897). Put back, such a manual proxy would leave the
+// browsers without internet.
+func (s *System) deadLocal(up *pac.Upstream) bool {
+	if up == nil {
+		return false
+	}
+	asked := map[string]bool{}
+	for _, answer := range []string{up.HTTP, up.HTTPS} {
+		for _, part := range strings.Split(answer, ";") {
+			f := strings.Fields(part)
+			if len(f) != 2 || asked[f[1]] {
+				continue
+			}
+			host, _, err := net.SplitHostPort(f[1])
+			if err != nil || !loopback(host) || s.listening(f[1]) {
+				return false
+			}
+			asked[f[1]] = true
+		}
+	}
+	return len(asked) > 0
 }

@@ -452,6 +452,10 @@ func (s *System) Restore(saved *Snapshot) error {
 		now, ok := s.gsettingsGet("mode")
 		url, _ := s.gsettingsGet("autoconfig-url")
 		if !ok || (now == "auto" && LooksOurs(url)) {
+			if mode == "manual" && s.deadLocal(s.gnomeServers()) {
+				// A proxy app's server that is gone since (Clash Verge Rev's system proxy).
+				mode = "none"
+			}
 			if err := s.set("gsettings", "set", Schema, "mode", mode); err != nil {
 				return err
 			}
@@ -470,6 +474,9 @@ func (s *System) Restore(saved *Snapshot) error {
 		now := s.kdeRead(false)
 		switch {
 		case now == nil || (now.Type == KDEPAC && LooksOurs(now.URL)):
+			if typ == "1" && s.deadLocal(s.kdeManual(false)) {
+				typ = "0"
+			}
 			return s.kdeSet(typ, k.URL, false)
 		case LooksOurs(now.URL):
 			return s.kdeSet(now.Type, k.URL, false)
@@ -975,7 +982,7 @@ func (s *System) withdraw(httpPort int, backup string) bool {
 			gnomeOff = s.set("gsettings", "set", Schema, "autoconfig-url", saved.GNOME.URL) == nil
 		} else {
 			mode := "none"
-			if saved.GNOME != nil && saved.GNOME.Mode == "manual" {
+			if saved.GNOME != nil && saved.GNOME.Mode == "manual" && !s.deadLocal(s.gnomeServers()) {
 				mode = "manual"
 			}
 			gnomeOff = s.set("gsettings", "set", Schema, "mode", mode) == nil
@@ -987,6 +994,9 @@ func (s *System) withdraw(httpPort int, backup string) bool {
 			typ = saved.KDE.Type
 			if typ == KDEPAC {
 				url = saved.KDE.URL
+			}
+			if typ == "1" && s.deadLocal(s.kdeManual(true)) {
+				typ = "0"
 			}
 		}
 		if s.kdeSet(typ, url, true) == nil {

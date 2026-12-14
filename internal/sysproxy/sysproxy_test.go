@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1260,7 +1261,9 @@ func TestLinuxInstallAgainBacksUpALaterChoice(t *testing.T) {
 	if got := readBackup(t, backup); got != `{"mode": "manual", "url": ""}` {
 		t.Fatal(got)
 	}
-	if r, _ := gnome(g.run).Uninstall(backup); r != "restored" || g.keys["org.gnome.system.proxy mode"] != "'manual'" {
+	s := gnome(g.run)
+	s.Listening = func(string) bool { return true } // the proxy app runs
+	if r, _ := s.Uninstall(backup); r != "restored" || g.keys["org.gnome.system.proxy mode"] != "'manual'" {
 		t.Fatal(r, g.gnome())
 	}
 }
@@ -1474,5 +1477,63 @@ func TestWindowsCoverPutsTheRuleBackAfterAnotherToolDeletedIt(t *testing.T) {
 	s.Cover(1081, tempBackup(t, "none.json"))
 	if reg.url != "" {
 		t.Fatal("not installed:", reg.url)
+	}
+}
+
+// WC-1: Clash Verge Rev's system proxy was on at the install (manual, 127.0.0.1:7897); Clash
+// is gone at the uninstall. A manual proxy at this computer that nothing serves is not put
+// back: the browsers would have no internet. One that answers is.
+func TestLinuxUninstallDoesNotPutBackADeadLocalProxy(t *testing.T) {
+	for _, alive := range []bool{false, true} {
+		g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'manual'",
+			"org.gnome.system.proxy.http host": "'127.0.0.1'", "org.gnome.system.proxy.http port": "7897"}}
+		backup := tempBackup(t, "b.json")
+		s := gnome(g.run)
+		var asked []string
+		s.Listening = func(addr string) bool { asked = append(asked, addr); return alive }
+		s.Install(1081, backup)
+		s.Uninstall(backup)
+		want := "'none'"
+		if alive {
+			want = "'manual'"
+		}
+		if mode := g.keys["org.gnome.system.proxy mode"]; mode != want || !slices.Contains(asked, "127.0.0.1:7897") {
+			t.Errorf("GNOME alive=%v: %s, asked %v", alive, mode, asked)
+		}
+
+		k := &settings{keys: map[string]string{"kde ProxyType": "1", "kde httpProxy": "http://127.0.0.1 7897", "org.gnome.system.proxy mode": "'none'"}}
+		ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+		ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+		ks.Listening = func(string) bool { return alive }
+		backup = tempBackup(t, "k.json")
+		ks.Install(1081, backup)
+		ks.Uninstall(backup)
+		want = "0"
+		if alive {
+			want = "1"
+		}
+		if typ := k.keys["kde ProxyType"]; typ != want {
+			t.Errorf("KDE alive=%v: %s", alive, typ)
+		}
+		// Withdraw does not put it back either.
+		k.keys["kde ProxyType"] = "1"
+		ks.Install(1081, backup)
+		ks.withdraw(1081, backup)
+		if typ := k.keys["kde ProxyType"]; typ != want {
+			t.Errorf("KDE withdraw alive=%v: %s", alive, typ)
+		}
+	}
+	// A company proxy is not asked about: it is put back as it was.
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'manual'",
+		"org.gnome.system.proxy.http host": "'proxy.corp'", "org.gnome.system.proxy.http port": "3128"}}
+	backup := tempBackup(t, "c.json")
+	s := gnome(g.run)
+	s.Listening = func(addr string) bool { t.Error("asked about", addr); return false }
+	s.Install(1081, backup)
+	s.withdraw(1081, backup)
+	s.Install(1081, backup)
+	s.Uninstall(backup)
+	if mode := g.keys["org.gnome.system.proxy mode"]; mode != "'manual'" {
+		t.Error("company proxy:", mode)
 	}
 }
