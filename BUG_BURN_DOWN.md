@@ -2540,3 +2540,35 @@ Medium.
   never gets our rule (needs a new guard request).
 - Resuming a failed code step reopens it; retries wait about 25 s for a new code; changing
   university keeps the old website list.
+
+## December burn-down, round 9
+
+Scope: the branch after round 8 (b4b64a1), five reviewers: round 8's core and page fixes (real
+core in headless Chrome); round 8's proxy rule and installer fixes with the event model re-run;
+the phone setup changes read as a compiler would; a fresh sweep across rounds with the full Go
+and Python suites; the live CI (all 23 jobs green, including the first iPhone and Android builds
+of round 8). **No Critical, no High.** Two Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| R9C-1 | Automatic code setup ending on a gateway error said "Uni VPN tries again", but nothing tried again | Medium | fixed: it gives the reason and says to try again with a new code in a minute (TestEnrollSaysTheGatewayFailed) |
+| R9P-1 | Windows Store package with Clash Verge Rev's system proxy on: round 8's "keep a manual proxy" left our rule off for good | Medium | fixed: a manual proxy on this computer counts as a tool's, so Cover puts the rule back (TestR9PackageClashSystemProxyRemovesTheRuleForGood) |
+
+### Fixed with this round (Low)
+
+- Once the tries are over, the reason no longer says "Uni VPN tries again" (page and phones).
+- Windows: a tool that saves and restores the proxy settings no longer loses the company PAC.
+- A setup screen's automatic re-ask respects the refused-code note; only a click gets one try.
+- A sign-in by a core that does not know the code note (rollback) voids it.
+- A typed code's age is also measured on the monotonic clock.
+- A daemon test no longer depends on timing.
+
+### Left as they are (Low), round 9
+
+- Decimal and hex forms of 127.0.0.1 are not seen as this computer.
+- The "Not connected" end page of the setup does not update when the VPN connects later.
+- "Update sign-in code" from the main screen, then Settings from the tray, lands on the main
+  screen.
+- A refused-code note of 1 makes the next try a single one; another device using that code
+  window then stops automatic connecting until a click.
+- The Python-era core still reports "tries again" after the tries.
