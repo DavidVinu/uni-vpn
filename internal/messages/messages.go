@@ -136,3 +136,12 @@ func ByText(text string) Message {
 	}
 	return Plain(text)
 }
+
+// Reason is the message without "Uni VPN tries again.", for when nothing tries again: the
+// catalog key KeyPrefix + ID + ".reason" where there is one, else the message.
+func (m Message) Reason() i18n.Text {
+	if key := KeyPrefix + m.ID + ".reason"; m.ID != "" && i18n.Catalog(i18n.Source)[key] != "" {
+		return i18n.T(key)
+	}
+	return i18n.T(KeyPrefix + m.ID)
+}

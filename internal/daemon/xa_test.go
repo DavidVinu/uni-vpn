@@ -128,7 +128,8 @@ func TestTriesOverStopsWithoutTheLastWait(t *testing.T) {
 	}
 	data := h.http("GET", "/status.json", nil, "").json(t)
 	last, _ := data["last_error"].(map[string]any)
-	if data["state"] != "idle" || last == nil || last["message"] != messages.ConnectFailed.Text {
+	// The reason without "Uni VPN tries again.": nothing tries until a click (R9C-L1).
+	if data["state"] != "idle" || last == nil || last["message"] != "Could not connect to your university." {
 		t.Fatal(data["state"], data["last_error"])
 	}
 	if n := strings.Count(h.logs.String(), "Retrying in"); n != len(h.cfg.Backoff) {

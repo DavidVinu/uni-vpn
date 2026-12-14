@@ -726,7 +726,12 @@ func (d *Daemon) Status() (pyjson.Object, error) {
 	}
 	var lastErr any
 	if d.lastError != nil {
-		lastErr = pyjson.O("message", d.lastError.message, "at", d.lastError.at)
+		// Shown only once nothing tries again: the reason without "Uni VPN tries again.".
+		text := d.lastError.message
+		if m := messages.ByText(text); m.ID != "" {
+			text = m.Reason().String()
+		}
+		lastErr = pyjson.O("message", text, "at", d.lastError.at)
 	}
 	tail := d.opts.LogTail()
 	if len(tail) > 30 {

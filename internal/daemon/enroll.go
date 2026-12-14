@@ -208,10 +208,12 @@ func (d *Daemon) waitConnected(ctx context.Context, job *enrollJob) error {
 			return failWith(messageText(d.message), d.message.Text)
 		case d.state == Idle && !d.loopRunning && d.onceCode == "":
 			// The attempt with the code failed for a reason that is not the code (the gateway
-			// answered with an error): that reason, a new code would fail the same way.
+			// answered with an error): that reason, and what to do. Nothing tries again, and
+			// the code is used up.
 			if e := d.lastError; e != nil && e.at >= job.since {
 				if m := messages.ByText(e.message); m.ID != "" {
-					return failWith(messageText(m), "not connected: "+m.Text)
+					text := i18n.T("enroll.not_connected", "reason", m.Reason())
+					return failWith(&text, "not connected: "+m.Text)
 				}
 			}
 			return failWith(textOf("enroll.failed"), "stopped before connecting")

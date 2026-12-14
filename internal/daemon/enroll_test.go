@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DavidVinu/uni-vpn/internal/credentials"
+	"github.com/DavidVinu/uni-vpn/internal/i18n"
 	"github.com/DavidVinu/uni-vpn/internal/linotp"
 	"github.com/DavidVinu/uni-vpn/internal/linotp/fakelinotp"
 	"github.com/DavidVinu/uni-vpn/internal/messages"
@@ -60,6 +61,16 @@ func enrollStage(d *Daemon) (string, string) {
 		key = d.enrollJob.err.Key
 	}
 	return d.enrollJob.stage, key
+}
+
+// enrollText is the enroll error's English text.
+func enrollText(d *Daemon) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.enrollJob == nil || d.enrollJob.err == nil {
+		return ""
+	}
+	return d.enrollJob.err.String()
 }
 
 func waitEnroll(t *testing.T, d *Daemon, stage string) string {
@@ -411,7 +422,8 @@ func TestEnrollAfterARefusedCodeWaitsForItsOwnVerdict(t *testing.T) {
 }
 
 // XD-2: the gateway answers with an error to the attempt with the typed code: the setup says
-// so, not that the code did not work (a new code would fail the same way).
+// so, not that the code did not work. R9C-1: and what to do, not "Uni VPN tries again.": the
+// code is used up and nothing tries again.
 func TestEnrollSaysTheGatewayFailed(t *testing.T) {
 	h, _, d := enrollHarness(t)
 	h.mu.Lock()
@@ -419,8 +431,18 @@ func TestEnrollSaysTheGatewayFailed(t *testing.T) {
 	h.mu.Unlock()
 	t.Setenv("FAKE_MODE", "gateway_503")
 	d.Enroll("123456", false)
-	if key := waitEnroll(t, d, EnrollFailed); key != "msg.connect_failed" {
+	if key := waitEnroll(t, d, EnrollFailed); key != "enroll.not_connected" {
 		t.Fatal(key)
+	}
+	if text := enrollText(d); text != "Could not connect to your university. Wait a minute, then try again with a new code." {
+		t.Fatal(text)
+	}
+	// The page and the phones translate the reason by its key.
+	d.mu.Lock()
+	args := d.enrollJob.err.Args
+	d.mu.Unlock()
+	if r, _ := args[0].Value.(i18n.Text); len(args) != 1 || r.Key != "msg.connect_failed.reason" {
+		t.Fatal(args)
 	}
 	if s, m := d.snapshot(); s != Idle {
 		t.Fatal(s, m)
@@ -440,8 +462,12 @@ func TestEnrollEndsWhenTheAttemptWithTheCodeFails(t *testing.T) {
 	d.mu.Unlock()
 	t.Setenv("FAKE_MODE", "never_ready")
 	d.Enroll("123456", false)
-	if key := waitEnroll(t, d, EnrollFailed); key != "msg.too_slow" {
+	if key := waitEnroll(t, d, EnrollFailed); key != "enroll.not_connected" {
 		t.Fatal(key)
+	}
+	// The reason, and what to do: nothing tries again (R9C-1).
+	if text := enrollText(d); text != "Your university did not answer in time. Wait a minute, then try again with a new code." {
+		t.Fatal(text)
 	}
 	if s, m := d.snapshot(); s != Idle {
 		t.Fatal(s, m)
