@@ -2559,7 +2559,6 @@ of round 8). **No Critical, no High.** Two Medium.
 - Once the tries are over, the reason no longer says "Uni VPN tries again" (page and phones).
 - Windows: a tool that saves and restores the proxy settings no longer loses the company PAC.
 - A setup screen's automatic re-ask respects the refused-code note; only a click gets one try.
-- A sign-in by a core that does not know the code note (rollback) voids it.
 - A typed code's age is also measured on the monotonic clock.
 - A daemon test no longer depends on timing.
 
@@ -2572,3 +2571,30 @@ of round 8). **No Critical, no High.** Two Medium.
 - A refused-code note of 1 makes the next try a single one; another device using that code
   window then stops automatic connecting until a click.
 - The Python-era core still reports "tries again" after the tries.
+- After a rollback to an older core that signs in fine, the newer core's refused-code note stays
+  until a click (a check by file time was tried and dropped: a clock set back voided the note at
+  every start, final re-audit FC-1).
+
+## December burn-down, final re-audit
+
+Scope: the branch after round 9 (16b48f7), four reviewers: the Go core in depth; the proxy rule,
+guard, installers and native shells with the event model re-run (violation sets identical to round
+9, R9P-1 fixed at model level); the page against the real core in headless Chrome, all 6 locales,
+the phone apps and the site; a whole-branch sweep (upgrade from main and rollback, workflows,
+relay) with the full suites (Go 1084 passed, 5 skipped, -race; Python 600 OK, 17 skipped; relay
+10/10; install dry run) and CI (run 49206878941, 23 of 23 jobs green). **No Critical, no High.**
+One borderline Medium, caused by round 9:
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| FC-1 | Round 9's rollback check compared file times, so with the clock set back every core start sent two refused codes again | Medium (borderline) | fixed: that check dropped (back to round 8's audited 2, 3, 3, 3, 3); the rollback case it served is left as a Low above |
+
+### Left as they are (Low), final re-audit
+
+- The "wait a minute, new code" advice also shows for a server certificate failure.
+- Windows setup version: uninstalling while Clash's system proxy is on puts the old PAC back over
+  Clash's proxy until Clash's next start.
+- InstallOnce logs "another rule stays" for a proxy on this computer that Cover then replaces.
+- Phone home screens do not show the reason after the tries; "Try again" on the page drops
+  keyboard focus; an uncatalogued gateway text stays English; a rebuilt iPhone setup can say
+  "All set" after Finish while nothing connected.
