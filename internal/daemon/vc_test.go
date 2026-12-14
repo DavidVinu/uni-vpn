@@ -95,3 +95,24 @@ func TestSetupScreenConnectsANewCore(t *testing.T) {
 	}
 	waitState(t, d, Connected)
 }
+
+// VC-3: lid closed while connecting: after the wake the status says not connected, not
+// "Disconnected" (there was no connection).
+func TestSleepDuringConnectIsNotADisconnect(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.MFA = "duo_push"
+	h.cfg.DemandWindow, h.cfg.IdleMinutes, h.cfg.ReadyTimeout = 60, 15, 60
+	t.Setenv("FAKE_MODE", "never_ready")
+	d := h.start(nil)
+	d.RequestConnect()
+	if !waitFor(3*time.Second, func() bool { return len(h.pwLines()) >= 1 }) {
+		t.Fatal("no sign-in")
+	}
+	h.wallOffset.Add(3600)
+	if !waitFor(5*time.Second, func() bool { s, _ := d.snapshot(); return s == Idle }) {
+		t.Fatal(d.StateName())
+	}
+	if s, m := d.snapshot(); s != Idle || m != messages.NotConnected {
+		t.Fatal(s, m.ID)
+	}
+}

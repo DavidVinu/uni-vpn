@@ -2303,14 +2303,14 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			}
 			d.tun = nil
 			if tun.StoppedByUs() && d.state == Disconnecting {
-				d.afterStop()
+				d.afterStop(false)
 			}
 			continue
 		}
 		if !ready {
 			if tun.StoppedByUs() {
 				d.tun = nil
-				d.afterStop()
+				d.afterStop(false)
 				continue // a RequestConnect in the meantime takes effect via hasDemand()
 			}
 			var state State
@@ -2398,7 +2398,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			return
 		}
 		if tun.StoppedByUs() {
-			d.afterStop()
+			d.afterStop(true)
 			continue // a RequestConnect in the meantime takes effect via hasDemand()
 		}
 		v, classified := tun.Classification()
@@ -2445,12 +2445,15 @@ func returnCode(tun Tunnel) string {
 	return "None"
 }
 
-func (d *Daemon) afterStop() {
+// afterStop: connected says whether the tunnel got ready. One that never did was no connection.
+func (d *Daemon) afterStop(connected bool) {
 	if d.pausedByCisco {
 		d.pausedByCisco = false
 		d.set(Blocked, messages.Blocked)
-	} else {
+	} else if connected {
 		d.set(Idle, messages.Disconnected)
+	} else {
+		d.set(Idle, messages.NotConnected)
 	}
 }
 
