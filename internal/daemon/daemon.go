@@ -256,8 +256,9 @@ type Daemon struct {
 	coverSoon float64
 	// The automatic second factor (enroll.go): its run, and the code from the user's app the
 	// next connect signs in with instead of the stored secret.
-	enrollJob *enrollJob
-	onceCode  string
+	enrollJob    *enrollJob
+	onceCode     string
+	onceCodeWall float64 // when it was typed
 	// offlineAt is when the last probe found no network. A page load probes again only
 	// offlineRecheck seconds later, so a page with many requests does not probe for each one.
 	offlineAt      float64
@@ -2120,6 +2121,9 @@ func isASCII(b []byte) (int, bool) {
 	return 0, true
 }
 
+// onceCodeLife: seconds a typed code is sent for. Its window is 30 s, gateways take one more.
+const onceCodeLife = 60
+
 // connectLoop is _connect_loop; mu is held on entry and exit, and released around every
 // blocking call. After each of them a cancelled ctx ends the loop at once, like a
 // CancelledError raised at the await.
@@ -2224,6 +2228,14 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 				d.final(Keyring, messages.PasswordUnreadable)
 			}
 			return
+		}
+		if d.onceCode != "" && d.wall()-d.onceCodeWall > onceCodeLife {
+			// Typed long ago (offline meanwhile, Cisco in the way): expired, and the gateway
+			// would count one more failure. The setup asks for a new one.
+			d.logf(slog.LevelInfo, "The typed one-time code is too old, not sending it")
+			d.onceCode = ""
+			d.explicit = false
+			break
 		}
 		secret := ""
 		if cfg.NeedsTOTP() && d.onceCode != "" {
@@ -2569,6 +2581,11 @@ func (d *Daemon) backoff(ctx context.Context) bool {
 			d.triesOver = true
 		}
 		d.explicit = false
+		if !d.hasDemand() {
+			// Nothing else wants it: no wait in "tries again" for a try that does not come.
+			d.failures++
+			return false
+		}
 	}
 	d.failures++
 	d.logf(slog.LevelInfo, "Retrying in %.1f s", delay)

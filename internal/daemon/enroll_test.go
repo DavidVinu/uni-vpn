@@ -410,8 +410,25 @@ func TestEnrollAfterARefusedCodeWaitsForItsOwnVerdict(t *testing.T) {
 	}
 }
 
+// XD-2: the gateway answers with an error to the attempt with the typed code: the setup says
+// so, not that the code did not work (a new code would fail the same way).
+func TestEnrollSaysTheGatewayFailed(t *testing.T) {
+	h, _, d := enrollHarness(t)
+	h.mu.Lock()
+	h.totp, h.totpErr = nil, credentials.ErrTotpMissing
+	h.mu.Unlock()
+	t.Setenv("FAKE_MODE", "gateway_503")
+	d.Enroll("123456", false)
+	if key := waitEnroll(t, d, EnrollFailed); key != "msg.connect_failed" {
+		t.Fatal(key)
+	}
+	if s, m := d.snapshot(); s != Idle {
+		t.Fatal(s, m)
+	}
+}
+
 // The attempt with the typed code fails for a reason that is retried (too slow): the code is
-// used up and nothing is stored yet, so the setup asks for a new code instead of the retry
+// used up and nothing is stored yet, so the setup ends with that reason instead of the retry
 // ending in "no setup key saved".
 func TestEnrollEndsWhenTheAttemptWithTheCodeFails(t *testing.T) {
 	h, _, d := enrollHarness(t)
@@ -423,7 +440,7 @@ func TestEnrollEndsWhenTheAttemptWithTheCodeFails(t *testing.T) {
 	d.mu.Unlock()
 	t.Setenv("FAKE_MODE", "never_ready")
 	d.Enroll("123456", false)
-	if key := waitEnroll(t, d, EnrollFailed); key != "enroll.failed" {
+	if key := waitEnroll(t, d, EnrollFailed); key != "msg.too_slow" {
 		t.Fatal(key)
 	}
 	if s, m := d.snapshot(); s != Idle {
@@ -546,5 +563,27 @@ func TestTokenNamedAfterTheDevice(t *testing.T) {
 	t.Setenv("UNI_VPN_DEVICE_NAME", host) // a host name: its first part
 	if got := description(); strings.Contains(got, ".") {
 		t.Fatal(got)
+	}
+}
+
+// XD-6: a code typed while offline is not sent minutes later when the network is back: long
+// expired, the gateway would count one more failure. The setup asks for a new code.
+func TestEnrollDropsACodeTypedLongAgo(t *testing.T) {
+	h, _, d := enrollHarness(t)
+	h.probeResult.Store(false)
+	if err := d.Enroll("123456", false); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, d, Offline)
+	d.mu.Lock()
+	d.onceCodeWall -= 120
+	d.mu.Unlock()
+	h.probeResult.Store(true)
+	if key := waitEnroll(t, d, EnrollFailed); key != "enroll.failed" {
+		t.Fatal(key)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := h.pwLines(); slices.Contains(got, "123456") {
+		t.Fatal("the stale code was sent", got)
 	}
 }
