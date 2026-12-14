@@ -2257,6 +2257,9 @@ func TestResumeDropsAConnectWhileOffline(t *testing.T) {
 func TestAConnectClickEndsAfterTheBackoff(t *testing.T) {
 	h := newHarness(t)
 	h.cfg.MFA = "duo_push"
+	// The click's own demand window ends before the last back-off: a fast runner fails the
+	// third time within the harness's 0.3 s and would sign in once more.
+	h.cfg.DemandWindow = 0.05
 	t.Setenv("FAKE_MODE", "cstp_503")
 	d := h.start(nil)
 	d.RequestConnect()
