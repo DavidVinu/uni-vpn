@@ -906,7 +906,7 @@ const WithdrawnName = "rule-withdrawn"
 // Withdraw switches the automatic proxy setting off where it uses our rule: another account of
 // this computer holds the status port, so what answers there is not this account's uni-vpn,
 // and the browsers would take their rule from it. Install puts the rule back. Reports whether
-// it switched anything off. On Linux and Windows the setting is this account's. On macOS it is
+// it switched our rule off where the browsers take it from (on Linux the setting State reads). On Linux and Windows the setting is this account's. On macOS it is
 // the computer's: the address stays there, switched off, and the uni-vpn that holds the port
 // switches it on again (Cover). On Linux the setting our rule replaced comes back meanwhile.
 // Errors are ignored.
@@ -939,16 +939,19 @@ func (s *System) withdraw(httpPort int, backup string) bool {
 	if b := loadBackup(backupOr(backup)); b != nil {
 		saved = b.withoutOurs(httpPort)
 	}
+	// Only the setting the desktop follows counts (KDE's, else GNOME's, as State): one the user
+	// chose there long before stays theirs, and Install would replace it.
+	gnomeOff := false
 	if g := now.GNOME; g != nil && g.Mode == "auto" && IsOurs(g.URL, httpPort) {
 		if saved.GNOME != nil && saved.GNOME.Mode == "auto" {
 			// Another PAC our rule replaced (a company's), or automatic detection.
-			off = s.set("gsettings", "set", Schema, "autoconfig-url", saved.GNOME.URL) == nil
+			gnomeOff = s.set("gsettings", "set", Schema, "autoconfig-url", saved.GNOME.URL) == nil
 		} else {
 			mode := "none"
 			if saved.GNOME != nil && saved.GNOME.Mode == "manual" {
 				mode = "manual"
 			}
-			off = s.set("gsettings", "set", Schema, "mode", mode) == nil
+			gnomeOff = s.set("gsettings", "set", Schema, "mode", mode) == nil
 		}
 	}
 	if k := now.KDE; k != nil && k.Type == KDEPAC && IsOurs(k.URL, httpPort) {
@@ -962,11 +965,11 @@ func (s *System) withdraw(httpPort int, backup string) bool {
 		if s.kdeSet(typ, url, true) == nil {
 			off = true
 		}
+	} else if now.KDE == nil {
+		off = gnomeOff
 	}
 	// Chrome on Xfce and LXQt keeps the address until the next login: from then on not.
-	if s.clearSession() {
-		off = true
-	}
+	s.clearSession()
 	return off
 }
 

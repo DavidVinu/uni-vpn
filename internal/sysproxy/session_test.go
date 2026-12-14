@@ -174,16 +174,15 @@ func TestWithdrawTakesTheSessionLinesOut(t *testing.T) {
 	if !linux(r, home).Withdraw(1081) || exists(filepath.Join(home, ".xprofile")) {
 		t.Fatal(r.calls)
 	}
-	// Only the lines: GNOME's setting was not ours.
+	// Only the lines: GNOME's setting was not ours, so it is the user's and nothing switched
+	// off counts (Install would replace it).
 	if err := os.WriteFile(filepath.Join(home, ".xprofile"), []byte(lines1081), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r = &runner{answers: gsettings("auto", "http://corp/wpad.dat")}
-	if !linux(r, home).Withdraw(1081) || r.called("gsettings", "set", Schema, "mode", "none") {
+	if linux(r, home).Withdraw(1081) || r.called("gsettings", "set", Schema, "mode", "none") ||
+		exists(filepath.Join(home, ".xprofile")) {
 		t.Fatal(r.calls)
-	}
-	if linux(r, home).Withdraw(1081) {
-		t.Fatal("withdrew twice")
 	}
 }
 

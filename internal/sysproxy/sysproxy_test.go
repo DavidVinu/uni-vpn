@@ -1340,3 +1340,32 @@ func TestLinuxCoverPutsTheRuleBackAfterAnotherToolSwitchedItOff(t *testing.T) {
 		t.Errorf("KDE: State %q, %s", st, k.kde())
 	}
 }
+
+// VB-5: the user switched the rule off long before another account held the port. Taking our
+// lines out of the session files (on KDE: GNOME's copy of the rule) does not count as switching
+// the rule off, so portHeld drops the marker and reinstating keeps the user's choice.
+func TestLinuxWithdrawDoesNotCountTheSessionLines(t *testing.T) {
+	home := t.TempDir()
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'none'"}}
+	s := system("linux", g.run, map[string]string{"XDG_CURRENT_DESKTOP": "ubuntu:GNOME", "HOME": home})
+	backup := tempBackup(t, "b.json")
+	s.Install(1081, backup)
+	// GNOME Settings > Network > Proxy: "Disabled" (or a manual server, or the company's PAC).
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	// Weeks later: another account's uni-vpn holds 1081 at this account's login.
+	if s.withdraw(1081, backup) {
+		// portHeld keeps the marker; once the port is free reinstateRule runs Install.
+		s.Install(1081, backup)
+	}
+	if mode := g.keys["org.gnome.system.proxy mode"]; mode != "'none'" {
+		t.Errorf("the user's 'Disabled' became %s %s", mode, g.keys["org.gnome.system.proxy autoconfig-url"])
+	}
+	k := &settings{keys: map[string]string{"kde ProxyType": "0", "org.gnome.system.proxy mode": "'none'"}}
+	ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE", "HOME": home})
+	ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	ks.Install(1081, backup)
+	k.keys["kde ProxyType"] = "0"
+	if ks.withdraw(1081, backup) {
+		t.Errorf("KDE: GNOME's copy counted, %s", k.gnome())
+	}
+}
