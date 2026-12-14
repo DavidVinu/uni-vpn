@@ -655,8 +655,14 @@ jobs:
               for row, expect, name in ((EN["language"], "English", "language"), (EN["log"], None, "log"),
                                         (EN["licenses"], "openconnect", "licenses")):
                   n = scroll_to(row, exact=True)
-                  # A row half under the navigation bar is listed but cannot be tapped: lift it.
-                  if n is not None and parse_bounds(n.get("bounds"))[3] > 1900:
+                  # A row below the screen ([0,0][0,0]) or half under the navigation bar is
+                  # listed but cannot be tapped: scroll it up.
+                  for _ in range(5):
+                      if n is None:
+                          break
+                      top, bottom = parse_bounds(n.get("bounds"))[1], parse_bounds(n.get("bounds"))[3]
+                      if 0 < bottom <= 1900 and top < bottom:
+                          break
                       sh("input swipe 540 1600 540 900 400")
                       time.sleep(1)
                       n = find(dump(), row, exact=True)
