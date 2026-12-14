@@ -2466,3 +2466,39 @@ real registry). **No Critical or High.** Three Medium.
 - A real wrong password on a gateway whose message is not "Login failed" is tried once per
   restart; uninstall does not know a non-default port's old plain address; a Mac standard
   account set up while another account holds the port keeps a foreign PAC on a service, silently.
+
+## December burn-down, round 7
+
+Scope: the branch after round 6 (2275f8d), five reviewers: round 6's fixes; the proxy rule
+model ported and extended (Clash Verge on every system, the user switching off, another account,
+an update from main during a withdraw: 24 sequences x 4 starting settings x 7 kinds of system);
+the whole branch read as one merge (full Go suite and Python tests); a sweep of untouched parts
+(parsers fuzzed 30 to 45 s each, 300 parallel connections through SOCKS and the network stack,
+contract tests 12/12 against both cores); the live CI. **No Critical.** One High (CI only), two
+Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| WB-1 | CI: a new daemon test assumed a retry that the core deliberately skips on macOS, so `go (macos-latest)` failed and the iPhone job was skipped | High | fixed: the test skips on macOS; no other test depends on the OS that way (checked with macOS forced) |
+| WC-3 | Windows with Clash Verge Rev: each Clash start deletes AutoConfigURL, and nothing put our rule back (the Store package only at its next start) | Medium | fixed: Cover puts the rule back on an empty setting while Uni VPN is installed and no other account holds the port (TestWindowsCoverPutsTheRuleBackAfterAnotherToolDeletedIt) |
+| WC-1 | Linux: set up while Clash's system proxy was on, then Clash quit: uninstall restored a manual proxy to Clash's dead port, so browsers had no internet | Medium | fixed: a manual proxy only on this computer that nobody answers is not put back (TestLinuxUninstallDoesNotPutBackADeadLocalProxy) |
+
+### Fixed with this round (Low)
+
+- Linux and Mac: a company PAC the user switched off stays off (only another local tool's
+  address switched off counts as unset, guard version 2 included); an uninstall during an older
+  core's withdraw puts the backup back; Mac uninstall keeps the user's off.
+- A reinstate with nothing to write drops its marker; a kept rule is not logged as "on again".
+- A refused one-time code is tried again by the next core (round 6's VC-4 reversed: clocks not
+  yet synced at boot and two devices in one code window healed themselves before).
+- Mac app: the status poll also runs while an alert is up.
+- `--selftest` never writes config.toml.
+- README no longer offers the Python installers; they refuse to run over the current Uni VPN.
+- Gateway addresses with port 0 or above 65535 are refused.
+
+### Left as they are (Low), round 7
+
+- Windows: a user who empties the rule by hand gets it back within 5 minutes while Uni VPN is
+  installed (uninstall is the way out); after Clash's start the rule can stay off up to 5 min.
+- The user switching our rule off and Clash then writing its own address looks like Clash alone.
+- The network stack stops reading after its first read error (no way to trigger it found).
