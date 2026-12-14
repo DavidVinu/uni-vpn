@@ -2449,6 +2449,13 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 				state, message = Error, messages.ConnectFailed
 			}
 			d.tun = nil
+			if unis.GatewayRetired(cfg.Host, time.Unix(int64(d.wall()), 0)) {
+				// Its university switched it off: what still answers there (a web page) is no
+				// password or network problem.
+				d.logf(slog.LevelInfo, "Not connected (%s); the gateway is retired", message.Text)
+				d.final(Error, messages.GatewayRetired)
+				return
+			}
 			if state == AuthFailed {
 				// Synced devices share the secret, and LinOTP takes each code only once: another
 				// device may have signed in with this window's code. Once more with the next one.
@@ -2622,7 +2629,8 @@ func (d *Daemon) awaitResume(tun Tunnel, r reconnecter, back <-chan struct{}, ge
 	poll := time.NewTicker(time.Second)
 	defer poll.Stop()
 	current := func() bool { return d.resuming == tun && d.resumeGen == gen } // mu held
-	online := true
+	// Not back at the first look: a network back before it still gets a second ask.
+	online := false
 wait:
 	for {
 		select {

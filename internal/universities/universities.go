@@ -481,7 +481,7 @@ func gone(uid string, now time.Time) bool {
 func GatewayRetired(host string, now time.Time) bool {
 	Registry()
 	for uid := range retiring {
-		if gone(uid, now) && strings.EqualFold(registry[byID[uid]].Host, host) {
+		if i, ok := byID[uid]; ok && gone(uid, now) && strings.EqualFold(registry[i].Host, host) {
 			return true
 		}
 	}

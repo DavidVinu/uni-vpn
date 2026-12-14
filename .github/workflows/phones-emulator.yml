@@ -728,10 +728,10 @@ jobs:
               # START_STICKY does not bring a VPN service back from SIGKILL: Android's VPN code
               # unbinds it as tun0 goes, before the process death is handled, so no restart is
               # scheduled. The app's next process (here the tile's, which Android restarts) turns
-              # it back on where Android allows a start from the background (up to Android 11);
-              # opening the app must turn it back on everywhere, without a prompt.
+              # it back on: Android lets an app allowed as a VPN start from the background.
+              # Opening the app must turn it back on in any case, without a prompt.
               if not wait_vpn(True, 30):
-                  log("the VPN is not back on its own after 30 s (Android 12 and later: expected)")
+                  problem("the VPN is not back on its own after 30 s")
                   launch()
                   if not wait_vpn(True, 30):
                       problem("the VPN the user left on stayed off after Android ended the app, also once the app was opened")
@@ -808,7 +808,7 @@ jobs:
               if not wait_vpn(not was, 20):
                   problem(f"the widget did not turn the VPN {'off' if was else 'on'}")
               time.sleep(2)
-              if not label(placed(dump()) or target).strip().endswith("Off" if was else "On"):
+              if not label(node if (node := placed(dump())) is not None else target).strip().endswith("Off" if was else "On"):
                   warn("widget: its description did not follow the VPN")
               tap(target)
               if not wait_vpn(was, 20) and PKG not in resumed():
