@@ -423,7 +423,10 @@ class App(Gtk.Application):
                 # Links to anything but the page itself (MFA portal) go to the default browser;
                 # only web links: another scheme would run without the browser's question.
                 if uri.startswith(("http://", "https://")):
-                    Gio.AppInfo.launch_default_for_uri(uri, None)
+                    try:
+                        Gio.AppInfo.launch_default_for_uri(uri, None)
+                    except GLib.Error:
+                        pass  # no browser for web links: the page stays (never the link in here)
                 decision.ignore()
                 return True
         return False
