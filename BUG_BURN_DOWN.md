@@ -2598,3 +2598,22 @@ One borderline Medium, caused by round 9:
 - Phone home screens do not show the reason after the tries; "Try again" on the page drops
   keyboard focus; an uncatalogued gateway text stays English; a rebuilt iPhone setup can say
   "All set" after Finish while nothing connected.
+
+## December burn-down, second final re-audit
+
+Scope: b6c3dc8 (FC-1 fixed), four reviewers over the same areas as the first final re-audit, with
+the full suites (Go 1082 passed, 5 skipped, -race; Python 600 OK, 17 skipped; relay 10/10; install
+dry run) and FC-1's repro passing. **No Critical, no High, no Medium**: the burn-down's stop
+condition is met.
+
+### Left as they are (Low), second final re-audit
+
+- The refused-password note still compares file times: with the clock behind the last sign-in, each
+  core start sends the refused password once more.
+- Any web page can set the Linux desktop query on /status.json, flipping the "restart Chrome" hint
+  for up to 3 s.
+- The Mac guard's log is only trimmed at its start (no command known that keeps failing).
+- Windows programs that read the rule through Windows' own networking cannot reach university
+  websites; a built-in Windows VPN or dial-up connection uses its own proxy settings.
+- A failed code setup in Settings makes sync rounds fail until a sign-in code is set up.
+- The back arrow in Settings keeps an account change the university refused (the screen says so).
