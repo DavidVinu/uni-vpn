@@ -9,6 +9,8 @@ Type=simple
 # GOATCOUNTER_API_KEY: a token with the "count" permission (setup-stats.sh).
 EnvironmentFile=%h/.config/uni-vpn-stats/import.env
 ExecStartPre=/usr/bin/touch %h/.local/share/uni-vpn-stats/access.log
+# GoatCounter needs a moment after its start: lines written before the import runs are not counted.
+ExecStartPre=/bin/sh -c 'for i in $$(seq 30); do curl -fs -o /dev/null http://127.0.0.1:18098/status && exit 0; sleep 1; done; exit 1'
 # Any -exclude replaces the default "static, redirect": the /get/ downloads are redirects.
 ExecStart=%h/.local/bin/goatcounter import -follow -silent -format caddy -site http://127.0.0.1:18098 -exclude static -exclude !method:GET -exclude status:re:^[45] -- %h/.local/share/uni-vpn-stats/access.log
 Restart=always
