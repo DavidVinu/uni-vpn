@@ -218,6 +218,7 @@ type Daemon struct {
 	explicit      bool
 	explicitWall  float64 // wall clock of the last Connect click
 	lockedAgain   bool    // a page load read the keyring again after it was locked
+	triesOver     bool    // a click had its tries: the setup screen does not click again
 	demandUntil   float64
 	lastActivity  float64
 	activityWall  float64 // wall clock of the last use: before or after a sleep
@@ -766,6 +767,7 @@ func (d *Daemon) Status() (pyjson.Object, error) {
 		"repairing", d.repairingLocked(),
 		// A connect loop is running (also while retrying in offline, blocked or error).
 		"busy", d.loopRunning,
+		"tries_over", d.triesOver && !d.loopRunning,
 		"error_kind", nullable(d.errorKindLocked()),
 		"platform", platformName(),
 		"elevated", elevated,
@@ -1907,6 +1909,17 @@ func (d *Daemon) RequestConnect() {
 	d.requestConnectLocked()
 }
 
+// RequestConnectAgain is the setup screen asking again because nothing is trying (the core
+// restarted, a sleep ended the try). Not once a click's tries are over: only a click then.
+func (d *Daemon) RequestConnectAgain() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.triesOver {
+		return
+	}
+	d.requestConnectLocked()
+}
+
 func (d *Daemon) requestConnectLocked() {
 	if d.configError != "" {
 		return
@@ -1917,7 +1930,7 @@ func (d *Daemon) requestConnectLocked() {
 		return
 	}
 	d.explicit, d.explicitWall = true, d.wall()
-	d.lockedAgain = false
+	d.lockedAgain, d.triesOver = false, false
 	d.forgetRefusal() // tried again on purpose
 	d.failures, d.totpRetried = 0, false
 	if d.state.final() || d.state.retry() {
@@ -2354,7 +2367,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		}
 
 		d.failures, d.totpRetried, d.signedIn = 0, false, [2]int{generation + 1, account + 1}
-		d.lockedAgain = false
+		d.lockedAgain, d.triesOver = false, false
 		_ = os.WriteFile(filepath.Join(d.opts.TokenDir, signedInName), []byte(d.cfg.User+"\n"+d.cfg.Host), 0o600)
 		d.forgetRefusal()
 		d.logf(slog.LevelInfo, "Tunnel ready after %.1f s", elapsed(tun.StartedAt(), tun.ReadyAt()))
@@ -2459,6 +2472,9 @@ func (d *Daemon) backoff(ctx context.Context) bool {
 	delay := delays[min(d.failures, len(delays)-1)] * (0.8 + 0.4*rand.Float64())
 	if d.failures >= len(delays) {
 		// One click has had its tries: only use goes on signing in.
+		if d.explicit {
+			d.triesOver = true
+		}
 		d.explicit = false
 	}
 	d.failures++

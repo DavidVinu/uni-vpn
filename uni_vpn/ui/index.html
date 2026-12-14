@@ -1155,12 +1155,13 @@ function setupProgress() {
     err(totp ? "s2-err" : "s1-err", tr(S.message, S.message_t));
     return;
   }
-  if (S.state === "idle" && !S.busy && settled) {
-    // Nothing is trying any more (the service restarted, for example): try again.
+  if (S.state === "idle" && !S.busy && settled && !S.tries_over) {
+    // Nothing is trying any more (the service restarted, for example): try again. Not a
+    // click: once a click's tries are over the core waits for one.
     connectRequested = Date.now();
-    post("/api/connect").catch(() => {});
+    post("/api/connect", {auto: true}).catch(() => {});
   }
-  const stuck = ["offline", "blocked", "error"].includes(S.state);
+  const stuck = ["offline", "blocked", "error"].includes(S.state) || S.state === "idle" && !!S.tries_over;
   const waiting = S.message_id === "waiting_for_code";
   $("s3-msg").textContent = stuck || waiting ? tr(S.message, S.message_t) : t("setup.waiting");
   $("s3-skip").hidden = !stuck;
