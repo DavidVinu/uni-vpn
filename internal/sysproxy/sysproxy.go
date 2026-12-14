@@ -442,7 +442,8 @@ func (s *System) Restore(saved *Snapshot) error {
 		return s.macSet(cmds)
 	}
 	// Only while the setting is still our rule (or cannot be read): one the user chose since
-	// stays. Our address left in it switched off becomes the backup's.
+	// stays. Our address left in it switched off becomes the backup's; while withdrawn the
+	// switched-off setting is the withdraw's (a core from before round 5), so the backup's too.
 	saved = saved.withoutOurs(defaultHTTPPort)
 	if g := saved.GNOME; g != nil {
 		mode := g.Mode
@@ -451,7 +452,7 @@ func (s *System) Restore(saved *Snapshot) error {
 		}
 		now, ok := s.gsettingsGet("mode")
 		url, _ := s.gsettingsGet("autoconfig-url")
-		if !ok || (now == "auto" && LooksOurs(url)) {
+		if !ok || ((now == "auto" || (now == "none" && s.Withdrawn)) && LooksOurs(url)) {
 			if mode == "manual" && s.deadLocal(s.gnomeServers()) {
 				// A proxy app's server that is gone since (Clash Verge Rev's system proxy).
 				mode = "none"
@@ -473,7 +474,7 @@ func (s *System) Restore(saved *Snapshot) error {
 		}
 		now := s.kdeRead(false)
 		switch {
-		case now == nil || (now.Type == KDEPAC && LooksOurs(now.URL)):
+		case now == nil || ((now.Type == KDEPAC || (now.Type == "0" && s.Withdrawn)) && LooksOurs(now.URL)):
 			if typ == "1" && s.deadLocal(s.kdeManual(false)) {
 				typ = "0"
 			}

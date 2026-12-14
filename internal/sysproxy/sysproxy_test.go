@@ -1537,3 +1537,29 @@ func TestLinuxUninstallDoesNotPutBackADeadLocalProxy(t *testing.T) {
 		t.Error("company proxy:", mode)
 	}
 }
+
+// WC-2: uninstalled while a withdraw from before round 5 is in place (mode 'none' with our
+// address): that 'none' is the withdraw's, so the backup comes back.
+func TestLinuxUninstallWhileWithdrawnPutsTheBackupBack(t *testing.T) {
+	corp := "http://wpad.corp/proxy.pac"
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'", "org.gnome.system.proxy autoconfig-url": "'" + corp + "'"}}
+	backup := tempBackup(t, "b.json")
+	s := gnome(g.run)
+	s.Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	s.Withdrawn = true
+	if r, _ := s.Uninstall(backup); r != "restored" || g.gnome() != "'auto' '"+corp+"'" {
+		t.Error("GNOME:", r, g.gnome())
+	}
+
+	k := &settings{keys: map[string]string{"kde ProxyType": "3", "org.gnome.system.proxy mode": "'none'"}}
+	ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	backup = tempBackup(t, "k.json")
+	ks.Install(1081, backup)
+	k.keys["kde ProxyType"] = "0"
+	ks.Withdrawn = true
+	if r, _ := ks.Uninstall(backup); r != "restored" || k.keys["kde ProxyType"] != "3" {
+		t.Error("KDE:", r, k.kde())
+	}
+}
