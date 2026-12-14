@@ -1291,3 +1291,52 @@ func TestWindowsBackupAndUninstallLeaveOurRuleOutAndALaterOneIn(t *testing.T) {
 		t.Fatal(r, reg.url)
 	}
 }
+
+// VB-1: Clash Verge Rev on Linux, at each of its starts with its own switch off, sets GNOME's
+// mode 'none' with its own address (KDE: ProxyType 0). Cover puts our rule back. The user's own
+// "Disabled" leaves our address in the setting and stays.
+func TestLinuxCoverPutsTheRuleBackAfterAnotherToolSwitchedItOff(t *testing.T) {
+	clash := "http://127.0.0.1:33331/commands/pac"
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'none'"}}
+	backup := tempBackup(t, "b.json")
+	s := gnome(g.run)
+	if r, _ := s.Install(1081, backup); r != "ok" {
+		t.Fatal(r, g.gnome())
+	}
+	ours := g.keys["org.gnome.system.proxy autoconfig-url"]
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	s.Cover(1081, backup)
+	if g.gnome() != "'none' "+ours {
+		t.Fatal("the user's Disabled was not kept:", g.gnome())
+	}
+	g.keys["org.gnome.system.proxy autoconfig-url"] = "'" + clash + "'"
+	s.Cover(1081, backup)
+	if st := s.State(1081); st != "ok" {
+		t.Errorf("GNOME: State %q, %s", st, g.gnome())
+	}
+	// Not installed: nothing is set.
+	g.keys["org.gnome.system.proxy mode"], g.keys["org.gnome.system.proxy autoconfig-url"] = "'none'", "'"+clash+"'"
+	gnome(g.run).Cover(1081, tempBackup(t, "none.json"))
+	if g.gnome() != "'none' '"+clash+"'" {
+		t.Fatal("set without an install:", g.gnome())
+	}
+
+	k := &settings{keys: map[string]string{"kde ProxyType": "0", "org.gnome.system.proxy mode": "'none'"}}
+	ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	backup = tempBackup(t, "k.json")
+	if r, _ := ks.Install(1081, backup); r != "ok" {
+		t.Fatal(r, k.kde())
+	}
+	k.keys["kde ProxyType"] = "0"
+	ks.Cover(1081, backup)
+	if k.keys["kde ProxyType"] != "0" {
+		t.Fatal("the user's Disabled was not kept:", k.kde())
+	}
+	k.keys["kde Proxy Config Script"] = clash
+	k.keys["org.gnome.system.proxy mode"] = "'none'"
+	ks.Cover(1081, backup)
+	if st := ks.State(1081); st != "ok" {
+		t.Errorf("KDE: State %q, %s", st, k.kde())
+	}
+}

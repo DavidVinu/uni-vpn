@@ -514,13 +514,23 @@ func (s *System) Refresh(httpPort int) {
 // in use, each backed up first when the backup does not know it, so that uninstalling turns it off again.
 // Our rule switched off (the uni-vpn of another account waits for the port, Withdraw) is
 // switched on again, while this account's install has its backup. On Linux the session files
-// get our lines while the rule is ours (installed by an earlier version). Errors are ignored.
+// get our lines while the rule is ours (installed by an earlier version), and our rule comes
+// back where another tool switched the setting off. Errors are ignored.
 // backup "" means BackupPath().
 func (s *System) Cover(httpPort int, backup string) {
 	if s.linux() {
-		// Installed before Chrome on Xfce and LXQt got the rule from the session files.
-		if s.State(httpPort) == "ok" {
+		switch s.State(httpPort) {
+		case "ok":
+			// Installed before Chrome on Xfce and LXQt got the rule from the session files.
 			s.setSession(httpPort)
+		case "unset":
+			// Another tool's address switched off (Clash Verge Rev writes so at each of its
+			// starts): not the user's choice. Ours switched off stays (the user's, or Withdraw).
+			if now := s.Current(); now != nil && now.othersOff(httpPort) {
+				if _, err := os.Stat(backupOr(backup)); err == nil {
+					_, _ = s.Install(httpPort, backup)
+				}
+			}
 		}
 		return
 	}
@@ -767,6 +777,17 @@ func (s *System) isForeign(before *Snapshot, httpPort int) bool {
 		foreign = true
 	}
 	return foreign
+}
+
+// othersOff: the Linux setting the desktop follows (KDE's, else GNOME's) is switched off with
+// another tool's address left in it.
+func (snap *Snapshot) othersOff(httpPort int) bool {
+	other := func(url string) bool { return url != "" && !IsOurs(url, httpPort) && !LooksOurs(url) }
+	if k := snap.KDE; k != nil {
+		return (k.Type == "" || k.Type == "0") && other(k.URL)
+	}
+	g := snap.GNOME
+	return g != nil && g.Mode == "none" && other(g.URL)
 }
 
 // manualOn: a proxy server set by hand is on, which our rule passes everything else to (not
