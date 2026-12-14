@@ -375,8 +375,7 @@ class App(Gtk.Application):
             settings.set_enable_developer_extras(False)
             settings.set_user_agent_with_application_details("UniVPN", "")
             self.view.connect("decide-policy", self.on_policy)
-            # No browser menu, except Cut/Copy/Paste in text fields (the page blocks it elsewhere).
-            self.view.connect("context-menu", lambda _view, _menu, *rest: not rest[-1].context_is_editable())
+            self.view.connect("context-menu", self.on_context_menu)
             self.view.connect("load-failed", self.on_failed)
             self.view.connect("web-process-terminated", self.on_terminated)
             self.view.connect("load-changed", self.on_load_changed)
@@ -430,6 +429,19 @@ class App(Gtk.Application):
                 decision.ignore()
                 return True
         return False
+
+    def on_context_menu(self, _view, menu, *rest):
+        """No browser menu, except Cut/Copy/Paste in text fields and Copy for text selected in the
+        log (the page blocks the menu everywhere else)."""
+        hit = rest[-1]
+        if hit.context_is_editable():
+            return False
+        if not hit.context_is_selection():
+            return True
+        for item in menu.get_items():  # not "Copy Link with Highlight", a link into this window
+            if item.get_stock_action() != WebKit2.ContextMenuAction.COPY:
+                menu.remove(item)
+        return menu.get_n_items() == 0
 
     def on_failed(self, view, _event, _uri, error):
         if error.matches(WebKit2.NetworkError.quark(), WebKit2.NetworkError.CANCELLED):
