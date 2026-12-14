@@ -2752,3 +2752,29 @@ func TestPACPassesEverythingElseToTheManualProxy(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+// VB-6: a reinstate the system refused keeps the marker and is tried again at the next tick,
+// and the same refusal is logged once.
+func TestAFailedReinstateIsTriedAgain(t *testing.T) {
+	h := newHarness(t)
+	h.ruleRefused.Store(true)
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return h.reinstated.Load() >= 3 }) || !exists(marker) {
+		t.Fatal(h.reinstated.Load(), exists(marker))
+	}
+	if n := strings.Count(h.logs.String(), "Could not put the rule for the websites on"); n != 1 {
+		t.Fatal(n, h.logs.String())
+	}
+	h.ruleRefused.Store(false)
+	if !waitFor(3*time.Second, func() bool { return !exists(marker) }) {
+		t.Fatal("the marker stays")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if !strings.Contains(h.logs.String(), "is on again") {
+		t.Fatal(h.logs.String())
+	}
+}

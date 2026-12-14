@@ -243,6 +243,7 @@ type Daemon struct {
 	http          *httpapi.Server
 	httpWaiting   *httpapi.Server // its port was taken at the start; the ticker tries again
 	heldByOther   bool            // portHeld found another account's program on that port
+	ruleRefused   string          // installRule's last refusal, "" after it worked
 	// socksTaken: another program holds the SOCKS port, so the rule sends everything directly
 	// (whatever listens there would get the browser's connections).
 	socksTaken bool
@@ -1741,30 +1742,45 @@ func knock(port int) {
 }
 
 // reinstateRule puts back the rule that portHeld switched off, or setup left off, once the
-// status port is ours (sysproxy.WithdrawnName).
+// status port is ours (sysproxy.WithdrawnName). A failed or unreadable setting keeps the
+// marker, so the next tick tries again (a session bus not ready yet at login). On macOS Cover puts the rule back, and a standard account's refusal
+// would only repeat.
 func (d *Daemon) reinstateRule(port int) {
 	if !d.ruleWithdrawn() {
 		return
 	}
-	ok := d.installRule(port, true)
+	result, ok := d.installRule(port, true)
+	on := ok && result != "unavailable"
+	if !on && !platform.IsMacOS {
+		return
+	}
 	os.Remove(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName))
-	if ok {
+	if on {
 		d.logf(slog.LevelInfo, "The status port is this account's again: the rule for the websites is on again")
 	}
 }
 
 // installRule puts the rule for the websites on (opts.ProxyInstall) and logs when the system
-// refused it, for example Windows in S mode refusing reg.exe to the Store package.
-func (d *Daemon) installRule(port int, withdrawn bool) bool {
+// refused it, for example Windows in S mode refusing reg.exe to the Store package; the same
+// refusal again is not logged again.
+func (d *Daemon) installRule(port int, withdrawn bool) (string, bool) {
 	result, err := d.opts.ProxyInstall(port, withdrawn)
-	if err == nil && result != "failed" {
-		return true
-	}
-	if err == nil {
+	failed := err != nil || result == "failed"
+	if failed && err == nil {
 		err = errors.New(result)
 	}
-	d.logf(slog.LevelError, "Could not put the rule for the websites on: %s", err)
-	return false
+	why := ""
+	if failed {
+		why = err.Error()
+	}
+	d.mu.Lock()
+	again := why == d.ruleRefused
+	d.ruleRefused = why
+	d.mu.Unlock()
+	if failed && !again {
+		d.logf(slog.LevelError, "Could not put the rule for the websites on: %s", err)
+	}
+	return result, !failed
 }
 
 // ruleWithdrawn: portHeld or setup switched the rule off (sysproxy.WithdrawnName).
