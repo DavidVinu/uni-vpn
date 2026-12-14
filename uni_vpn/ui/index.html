@@ -1049,7 +1049,10 @@ document.addEventListener("paste", async (e) => {
       const type = item.types.find((t) => t.startsWith("image/"));
       if (type) { readPicture(await item.getType(type)); return; }
     }
-  } catch (err) { /* nothing to read */ }
+  } catch (e) {
+    // An older window (WebKitGTK 2.36) cannot read the clipboard: the other ways to give the key.
+    err("s2-err", t("setup.drop_help"));
+  }
 });
 // Dropped files must never open in the window in place of the app; text drops elsewhere (the
 // websites list) stay as they are.
