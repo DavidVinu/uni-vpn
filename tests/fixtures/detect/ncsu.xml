@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config-auth client="vpn" type="auth-request" aggregate-auth-version="2">
+<opaque is-for="sg">
+<tunnel-group>OIT-VPN-Staff</tunnel-group>
+<aggauth-handle>1766765584843540882</aggauth-handle>
+<group-alias>1-Faculty-and-Staff</group-alias>
+<config-hash>1796874377064</config-hash>
+</opaque>
+<auth id="main">
+<title>Login</title>
+<message>Please enter your username and password.</message>
+<banner>Duo 2-Step Verification is required for all VPN groups except the 4-Vendor and 8-Workshop-Temp groups. Enter your UnityID, password, and in the Second Password field type push or a passcode to authenticate.</banner>
+<form>
+<input type="text" name="username" label="Username:"></input>
+<input type="password" name="password" label="Password:"></input>
+<input type="password" name="secondary_password" label="Password:"></input>
+<select name="group_list" label="GROUP:">
+<option selected="true">1-Faculty-and-Staff</option>
+<option>2-Student</option>
+<option>3-Student-Health-Center</option>
+<option>4-Vendor</option>
+<option>5-OIT-Staff</option>
+<option>6-Faculty-and-Staff-FT</option>
+<option>7-Student-FT</option>
+<option>8-Workshop-Temp</option>
+</select>
+</form>
+</auth>
+</config-auth>
