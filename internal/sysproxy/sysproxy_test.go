@@ -1668,3 +1668,46 @@ func TestOtherLocalCountsEveryFormOfThisComputer(t *testing.T) {
 		}
 	}
 }
+
+// XC-3: Clash Verge Rev's system proxy was on at the install (manual), then switched off in
+// Clash, which keeps running and leaves its address off. Cover puts ours back; uninstalling
+// leaves Clash's off, as it would be without Uni VPN.
+func TestLinuxUninstallKeepsAnotherToolsOffThatCoverReplaced(t *testing.T) {
+	clash := "http://127.0.0.1:33331/commands/pac"
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'manual'",
+		"org.gnome.system.proxy.http host": "'127.0.0.1'", "org.gnome.system.proxy.http port": "7897"}}
+	backup := tempBackup(t, "b.json")
+	s := gnome(g.run)
+	s.Listening = func(string) bool { return true }
+	if r, _ := s.Install(1081, backup); r != "manual" {
+		t.Fatal(r, g.gnome())
+	}
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	g.keys["org.gnome.system.proxy autoconfig-url"] = "'" + clash + "'"
+	s.Cover(1081, backup)
+	if s.State(1081) != "ok" {
+		t.Fatal("not covered:", g.gnome())
+	}
+	if r, _ := s.Uninstall(backup); r != "restored" || g.keys["org.gnome.system.proxy mode"] != "'none'" {
+		t.Fatal("GNOME:", r, g.gnome())
+	}
+
+	k := &settings{keys: map[string]string{"kde ProxyType": "1", "kde httpProxy": "http://127.0.0.1 7897",
+		"org.gnome.system.proxy mode": "'none'"}}
+	ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	ks.Listening = func(string) bool { return true }
+	backup = tempBackup(t, "k.json")
+	if r, _ := ks.Install(1081, backup); r != "manual" {
+		t.Fatal(r, k.kde())
+	}
+	k.keys["kde ProxyType"] = "0"
+	k.keys["kde Proxy Config Script"] = clash
+	ks.Cover(1081, backup)
+	if ks.State(1081) != "ok" {
+		t.Fatal("not covered:", k.kde())
+	}
+	if r, _ := ks.Uninstall(backup); r != "restored" || k.keys["kde ProxyType"] != "0" {
+		t.Fatal("KDE:", r, k.kde())
+	}
+}

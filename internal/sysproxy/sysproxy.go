@@ -561,6 +561,7 @@ func (s *System) Cover(httpPort int, backup string) {
 			// and so does a company's PAC the user switched off.
 			if now := s.Current(); now != nil && now.othersOff(httpPort) {
 				if _, err := os.Stat(backupOr(backup)); err == nil {
+					s.backUpOthersOff(backupOr(backup), now, httpPort)
 					_, _ = s.Install(httpPort, backup)
 				}
 			}
@@ -692,6 +693,31 @@ func backUpLatest(backup string, now *Snapshot, httpPort int, withdrawn bool) {
 	if k := now.KDE; k != nil && !(k.Type == KDEPAC && ours(k.URL)) && !notChosen(k.Type == "" || k.Type == "0", k.URL) &&
 		(saved.KDE == nil || *saved.KDE != *latest.KDE) {
 		saved.KDE, changed = latest.KDE, true
+	}
+	if changed {
+		data, _ := saved.MarshalJSON()
+		_ = os.WriteFile(backup, data, 0o666)
+	}
+}
+
+// backUpOthersOff writes the GNOME and KDE settings in now that another local tool switched off
+// over the backup's where that was a local tool's too: without Uni VPN they would stay off
+// (Clash Verge Rev's system proxy on at the install, switched off since while Clash runs). A
+// setting of the user's in the backup (a company's PAC) stays. Errors are ignored.
+func (s *System) backUpOthersOff(backup string, now *Snapshot, httpPort int) {
+	saved := loadBackup(backup)
+	if saved == nil {
+		return
+	}
+	other := func(url string) bool { return OtherLocal(url) && !IsOurs(url, httpPort) }
+	changed := false
+	if g, b := now.GNOME, saved.GNOME; g != nil && g.Mode == "none" && other(g.URL) && b != nil &&
+		((b.Mode == "manual" && len(localServers(s.gnomeServers())) > 0) || (b.Mode == "auto" && other(b.URL))) {
+		saved.GNOME, changed = &GNOME{Mode: "none", URL: g.URL}, true
+	}
+	if k, b := now.KDE, saved.KDE; k != nil && (k.Type == "" || k.Type == "0") && other(k.URL) && b != nil &&
+		((b.Type == "1" && len(localServers(s.kdeManual(false))) > 0) || (b.Type == KDEPAC && other(b.URL))) {
+		saved.KDE, changed = &KDE{Type: "0", URL: k.URL}, true
 	}
 	if changed {
 		data, _ := saved.MarshalJSON()
