@@ -602,10 +602,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             alert.beginSheetModal(for: win, completionHandler: answer)
         } else {
             // Started hidden at login: not the active app, so the alert would open behind other
-            // windows and the menu bar icon would wait for it unseen.
-            NSApp.activate(ignoringOtherApps: true)
-            alert.window.level = .floating
-            answer(alert.runModal())
+            // windows and the menu bar icon would wait for it unseen. Not inside the poll's
+            // main-queue block: the queue's later blocks (each poll, the toggle) would wait for it.
+            RunLoop.main.perform {
+                NSApp.activate(ignoringOtherApps: true)
+                alert.window.level = .floating
+                answer(alert.runModal())
+            }
         }
     }
 
