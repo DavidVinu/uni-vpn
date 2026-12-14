@@ -107,7 +107,7 @@ func TestTOTPSecretReachesOpenconnectByFileAndIsRemovedWhenReady(t *testing.T) {
 	if err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatal(st, err)
 	}
-	if !tn.WaitReady(3 * time.Second) {
+	if !tn.WaitReady(15 * time.Second) {
 		t.Fatal("not ready")
 	}
 	if data, _ := os.ReadFile(f.tokenfile); string(data) != token+"\n" {
@@ -131,7 +131,7 @@ func TestTokenFileIsPaddedForOlderOpenconnect(t *testing.T) {
 		f := newFlow(t)
 		tn := f.make()
 		f.start(tn, "secret", stored)
-		if !tn.WaitReady(3 * time.Second) {
+		if !tn.WaitReady(15 * time.Second) {
 			t.Fatal("not ready")
 		}
 		if data, _ := os.ReadFile(f.tokenfile); string(data) != want+"\n" {
@@ -173,7 +173,7 @@ func TestWithoutTOTPNoTokenFile(t *testing.T) {
 	f := newFlow(t)
 	tn := f.make()
 	f.start(tn, "secret", "")
-	if !tn.WaitReady(3 * time.Second) {
+	if !tn.WaitReady(15 * time.Second) {
 		t.Fatal("not ready")
 	}
 	if got := f.tokenFiles(); len(got) != 0 {
@@ -220,7 +220,7 @@ func TestOnlyTOTPFieldWritesATokenFile(t *testing.T) {
 				t.Fatal(mfa, a)
 			}
 		}
-		if !tn.WaitReady(3 * time.Second) {
+		if !tn.WaitReady(15 * time.Second) {
 			// Seen once on macos-latest with -race (2026-11-15), not reproduced: how it ended.
 			code, exited := tn.ReturnCode()
 			t.Fatal(mfa, "not ready; exited:", exited, code, tn.StderrTail())
@@ -234,7 +234,7 @@ func TestDuoPushSendsPushAsTheSecondLine(t *testing.T) {
 	f.cfg.MFA = "duo_push"
 	tn := f.make()
 	f.start(tn, "secret", "")
-	if !tn.WaitReady(3 * time.Second) {
+	if !tn.WaitReady(15 * time.Second) {
 		t.Fatal("not ready")
 	}
 	tn.Stop(2 * time.Second)
@@ -275,7 +275,7 @@ func TestOTPGeneratedAtIsZeroWithoutToken(t *testing.T) {
 	f := newFlow(t)
 	tn := f.make()
 	f.start(tn, "secret", "")
-	if !tn.WaitReady(3 * time.Second) {
+	if !tn.WaitReady(15 * time.Second) {
 		t.Fatal("not ready")
 	}
 	tn.Stop(2 * time.Second)
@@ -288,7 +288,7 @@ func TestStartReadyStop(t *testing.T) {
 	f := newFlow(t)
 	tn := f.make()
 	f.start(tn, "secret", "")
-	if !tn.WaitReady(3 * time.Second) {
+	if !tn.WaitReady(15 * time.Second) {
 		t.Fatal("not ready")
 	}
 	if !PortOpen(tn.Port()) {
@@ -362,7 +362,7 @@ func TestTypedCodeWaitsForTheOTPForm(t *testing.T) {
 	f := newFlow(t)
 	tn := f.make()
 	f.start(tn, "x", OncePrefix+"123456")
-	if !tn.WaitReady(3 * time.Second) {
+	if !tn.WaitReady(15 * time.Second) {
 		t.Fatal("not ready")
 	}
 	tn.Stop(2 * time.Second)
@@ -534,7 +534,7 @@ func TestIgnoreSigtermGetsKilled(t *testing.T) {
 	t.Setenv("FAKE_MODE", "ignore_sigterm")
 	tn := f.make()
 	f.start(tn, "x", "")
-	if !tn.WaitReady(3 * time.Second) {
+	if !tn.WaitReady(15 * time.Second) {
 		t.Fatal("not ready")
 	}
 	tn.Stop(500 * time.Millisecond)
@@ -642,7 +642,7 @@ func TestReconnectSendsSIGUSR2(t *testing.T) {
 	f := newFlow(t)
 	tn := f.make()
 	f.start(tn, "x", "")
-	if !tn.WaitReady(3 * time.Second) {
+	if !tn.WaitReady(15 * time.Second) {
 		t.Fatal("not ready")
 	}
 	tn.Reconnect()
@@ -747,7 +747,7 @@ func TestOpenconnectWithoutNoExternalAuth(t *testing.T) {
 				return
 			}
 			f.start(tn, "secret", token)
-			if !tn.WaitReady(3 * time.Second) {
+			if !tn.WaitReady(15 * time.Second) {
 				v, _ := tn.Classification()
 				t.Fatal("not ready:", v, tn.StderrTail())
 			}
@@ -785,7 +785,7 @@ func TestTLS12ForOpenconnect90x(t *testing.T) {
 				return
 			}
 			f.start(tn, "secret", token)
-			if !tn.WaitReady(3 * time.Second) {
+			if !tn.WaitReady(15 * time.Second) {
 				v, _ := tn.Classification()
 				t.Fatal("not ready:", v, tn.StderrTail())
 			}
@@ -830,7 +830,7 @@ func TestWebSignInLineAfterReadyKeepsTheTunnel(t *testing.T) {
 	f := newFlow(t)
 	tn := f.make()
 	f.start(tn, "secret", "")
-	if !tn.WaitReady(3 * time.Second) {
+	if !tn.WaitReady(15 * time.Second) {
 		t.Fatal("not ready")
 	}
 	tn.handleLine("SAML sign-in is available at https://vpn.example/")
