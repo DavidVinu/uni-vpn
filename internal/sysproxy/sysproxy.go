@@ -421,8 +421,10 @@ func (s *System) Restore(saved *Snapshot) error {
 				e = Service{Name: e.Name}
 			}
 			// Unset in the backup: only one of our rules is switched off, not one that another
-			// tool or account set since (that account's removal put its own PAC back).
-			if svc, ok := now[e.Name]; ok && ((e.URL == "" && !(svc.Enabled && LooksOurs(svc.URL))) || (e.URL != "" && svc.URL == e.URL && svc.Enabled == e.Enabled)) {
+			// tool or account set since (that account's removal put its own PAC back). Another
+			// PAC: put back only while the service still has our address, on or off; one the
+			// user chose since stays.
+			if svc, ok := now[e.Name]; ok && ((e.URL == "" && !(svc.Enabled && LooksOurs(svc.URL))) || (e.URL != "" && !LooksOurs(svc.URL))) {
 				continue
 			}
 			if e.URL != "" {

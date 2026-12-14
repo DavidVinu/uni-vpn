@@ -147,7 +147,7 @@ func (s *System) installGuarded(httpPort int, before *Snapshot) (result string, 
 }
 
 // uninstallGuarded is Restore where the guard runs: it switches our rule off once this account
-// no longer wants it, so only what was not ours is put back, and only where it differs now.
+// no longer wants it, so only what was not ours is put back, and only where ours is still set.
 // ok is false when the guard did not answer.
 func (s *System) uninstallGuarded(saved *Snapshot) (err error, ok bool) {
 	if _, err := s.Guard("unwant"); err != nil {
@@ -169,7 +169,8 @@ func (s *System) uninstallGuarded(saved *Snapshot) (err error, ok bool) {
 		if e.URL == "" || LooksOurs(e.URL) || (known && !slices.Contains(names, e.Name)) {
 			continue
 		}
-		if svc, ok := now[e.Name]; ok && svc.URL == e.URL && svc.Enabled == e.Enabled {
+		// Only while the service still has our address, on or off: a PAC the user chose since stays.
+		if svc, ok := now[e.Name]; ok && !LooksOurs(svc.URL) {
 			continue
 		}
 		cmds = append(cmds, []string{"networksetup", "-setautoproxyurl", e.Name, e.URL})

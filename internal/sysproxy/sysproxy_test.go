@@ -510,10 +510,33 @@ func TestMacUninstallKeepsAnAddressThatWasOff(t *testing.T) {
 }
 
 func TestMacRestorePutsOldURLBack(t *testing.T) {
-	r := &runner{answers: macAnswers()}
+	r := &runner{answers: []answer{macAnswers()[0],
+		{"networksetup -getautoproxyurl Wi-Fi", 0, "URL: http://127.0.0.1:1081/proxy.pac?v=7\nEnabled: No\n"}}}
 	mac(r).Restore(&Snapshot{Mac: &Mac{Services: []Service{{Name: "Wi-Fi", URL: "http://old/p.pac", Enabled: true}}}})
 	if !r.called("networksetup", "-setautoproxyurl", "Wi-Fi", "http://old/p.pac") {
 		t.Fatal(r.calls)
+	}
+}
+
+// VB-2: a PAC the user chose on a service after the install stays, also where the backup has
+// another one, guarded and not. None chosen since stays too.
+func TestMacUninstallKeepsALaterPAC(t *testing.T) {
+	for _, now := range []string{"URL: http://wpad.corp/proxy.pac\nEnabled: Yes\n", "URL: (null)\nEnabled: No\n"} {
+		for _, guarded := range []bool{false, true} {
+			r := &runner{answers: []answer{
+				{"networksetup -listallnetworkservices", 0, "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n"},
+				{"networksetup -getautoproxyurl Wi-Fi", 0, now},
+			}}
+			backup := tempBackup(t, "b.json")
+			os.WriteFile(backup, []byte(`{"services": {"Wi-Fi": {"url": "http://wpad.corp/proxy.pac", "enabled": false}}}`), 0o600)
+			s := mac(r)
+			if guarded {
+				s.Guard = (&fakeGuard{answer: "off"}).ask
+			}
+			if got, _ := s.Uninstall(backup); got != "restored" || len(changes(r)) != 0 {
+				t.Errorf("guarded=%v, %q: %s %v", guarded, now, got, changes(r))
+			}
+		}
 	}
 }
 
