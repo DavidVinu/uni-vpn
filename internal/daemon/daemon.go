@@ -1220,11 +1220,11 @@ func (d *Daemon) PAC() (string, error) {
 }
 
 // vpnOnlyPortals: universities whose MFA portal opens only on the university network or over
-// the VPN (Heidelberg's URZ, W-HS). Once the device is set up, the rule sends it through Uni VPN,
-// so a new phone's code generator can be added from home, and directly when Uni VPN refuses (a
-// code no longer accepted, Cisco connected): the guide then sends the user to the portal, which
-// opens on campus. Not before the setup: the listed websites wait for it.
-var vpnOnlyPortals = map[string]bool{"heidelberg": true, "w-hs": true}
+// the VPN (Heidelberg's URZ, W-HS, Ulm's kiz since 2026-12-14). Once the device is set up, the
+// rule sends it through Uni VPN, so a new phone's code generator can be added from home, and
+// directly when Uni VPN refuses (a code no longer accepted, Cisco connected): the guide then
+// sends the user to the portal, which opens on campus. Not before the setup: the listed websites wait for it.
+var vpnOnlyPortals = map[string]bool{"heidelberg": true, "w-hs": true, "uni-ulm": true}
 
 // ruleLocked is the proxy rule. The portal comes first, also when the list covers it
 // (uni-heidelberg.de, the help's example): only it goes directly when Uni VPN refuses.

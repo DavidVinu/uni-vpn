@@ -231,6 +231,7 @@ or KDE settings at all, enter the address in Firefox's own proxy settings.
 | Friedrich Schiller University Jena | vpn.uni-jena.de | none | profile only |
 | Bauhaus-Universität Weimar | vpngate.uni-weimar.de | none | profile only |
 | TH Köln | vpn.th-koeln.de | sign-in on a web page (SAML) | not supported yet |
+| Ulm University | vpn.uni-ulm.de | one-time code | profile only |
 | Technische Hochschule Ulm | vpn.thu.de | none | profile only |
 | TU Braunschweig | vpngate.tu-braunschweig.de | Duo push | profile only |
 | Freie Universität Berlin | vpn.fu-berlin.de | sign-in on a web page (SAML) | not supported yet |

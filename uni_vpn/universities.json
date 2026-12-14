@@ -485,6 +485,23 @@
       "notes": "Profile from the university's documentation. Checked 2026-10-18: the gateway signs in only through a web page (SAML). No second factor is mentioned in its documentation. Gummersbach campus: vpn-gm.th-koeln.de."
     },
     {
+      "id": "uni-ulm",
+      "name": "Ulm University",
+      "country": "DE",
+      "host": "vpn.uni-ulm.de",
+      "mfa": "totp_field",
+      "mfa_portal_url": "https://portal.uni-ulm.de/idmFrontend/",
+      "mfa_steps": [
+        "Open the {portal} and sign in with your kiz account, with a code from your app if it asks. Open \"MFA-Verwaltung\" and click \"Software-Token erstellen/testen\".",
+        "Click \"Software-Token erzeugen\". Take a screenshot of the QR code ({shot}) and drop or paste it here. Also scan it with the app on your phone.{secret}",
+        "Type this code in the \"Aktivieren/Testen\" field and confirm it.{code}"
+      ],
+      "mfa_pictures": ["generic-1.svg", "generic-2.svg", "generic-3.svg"],
+      "default_domains": ["moodle.uni-ulm.de", "opencast.uni-ulm.de", "campusonline.uni-ulm.de", "chat.uni-ulm.de", "imap.uni-ulm.de", "thieme.de", "thieme-connect.de", "thieme-connect.com", "pschyrembel.de", "link.springer.com", "sciencedirect.com", "karger.com", "onlinelibrary.wiley.com", "kiz-uniulm.ebookcentral.proquest.com"],
+      "aliases": ["Universitaet Ulm", "Universität Ulm", "Uni Ulm", "uulm", "kiz"],
+      "notes": "Profile from the university's documentation (kiz SSL-VPN and MFA pages), not tested end to end. Checked 2026-12-14: the gateway offers one group (standard) with a user name and password form; kiz says the TOTP from the IDM portal is checked in a second step, mandatory since 2024-11-01. Only one token can be active, so the steps tell the user to scan the same QR code on the phone. Since 2026-12-14 kiz web services (Moodle, Opencast, the IDM portal, campusonline's Grouper and CoronaNG, chat, mailing lists) open only on campus, in eduroam or over the VPN (uni-ulm.de/index.php?id=145539), so a new user must set up the token on campus. The library says e-journals and e-books need the VPN off campus; the publisher domains are the medical e-book platforms on kiz's e-book page (Thieme eRef and via medici, Pschyrembel, Springer, Elsevier German Medical Collection on ScienceDirect, Karger, Wiley, ProQuest). Not THU (Technische Hochschule Ulm, vpn.thu.de)."
+    },
+    {
       "id": "thu",
       "name": "Technische Hochschule Ulm",
       "country": "DE",
