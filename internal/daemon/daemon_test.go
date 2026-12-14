@@ -2314,6 +2314,38 @@ func TestRuleIsOffWhileAnotherAccountHoldsTheStatusPort(t *testing.T) {
 	}
 }
 
+// UB-5: the marker is written before the rule goes off, so a core ended in between still knows
+// at its next start that the rule was withdrawn. Nothing withdrawn: no marker, one written
+// before (setup left the rule off) stays.
+func TestWithdrawMarkerComesFirst(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		h := newHarness(t)
+		h.otherListens.Store(true)
+		marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+		if before {
+			os.WriteFile(marker, nil, 0o600)
+		}
+		blocker, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(h.cfg.HTTPPort))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var first, withdrew atomic.Bool
+		h.start(func(o *Options) {
+			o.ProxyWithdraw = func(int) bool {
+				first.Store(exists(marker))
+				withdrew.Store(true)
+				return false
+			}
+		})
+		blocker.Close()
+		if !withdrew.Load() || !first.Load() || exists(marker) != before {
+			t.Fatal(before, withdrew.Load(), first.Load(), exists(marker))
+		}
+		h.teardown()
+		h.d = nil
+	}
+}
+
 // The program on the status port can change while this account's uni-vpn waits for it: when
 // another account's takes it over, the rule goes off then, once.
 func TestRuleGoesOffWhenAnotherAccountTakesOverTheStatusPort(t *testing.T) {

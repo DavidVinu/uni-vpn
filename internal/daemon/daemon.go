@@ -1628,11 +1628,18 @@ func (d *Daemon) portHeld(port int) {
 	d.heldByOther = true
 	d.mu.Unlock()
 	d.writeInstance(d.instance, httpapi.OtherAccountWindow(language))
-	if !d.opts.ProxyWithdraw(port) {
-		return
-	}
-	if err := os.WriteFile(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName), nil, 0o600); err != nil {
+	// The marker first: a core ended in between still finds it at its next start.
+	marker := filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName)
+	_, err := os.Stat(marker)
+	had := err == nil
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
 		d.logf(slog.LevelError, "Could not write %s: %s", sysproxy.WithdrawnName, err)
+	}
+	if !d.opts.ProxyWithdraw(port) {
+		if !had {
+			os.Remove(marker)
+		}
+		return
 	}
 	d.logf(slog.LevelWarn, "Another account of this computer holds the status port %d: the rule for the websites is off until it is free", port)
 	// On macOS the setting is the computer's: the uni-vpn that holds the port switches it on
