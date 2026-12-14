@@ -1616,3 +1616,26 @@ func TestMacCoverLeavesACompanyPACSwitchedOff(t *testing.T) {
 		t.Fatal(r.calls)
 	}
 }
+
+// WC-5: on a Mac without the guard, the user switched the proxy configuration off after the
+// install (our address stays, off): uninstalling puts the backup's PAC back switched off.
+func TestMacUninstallKeepsTheUsersOff(t *testing.T) {
+	r := &runner{answers: []answer{
+		{"networksetup -listallnetworkservices", 0, "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\n"},
+		{"networksetup -getautoproxyurl Wi-Fi", 0, "URL: http://127.0.0.1:1081/proxy.pac?v=7\nEnabled: No\n"},
+	}}
+	backup := tempBackup(t, "b.json")
+	os.WriteFile(backup, []byte(`{"services": {"Wi-Fi": {"url": "http://wpad.corp/proxy.pac", "enabled": true}}}`), 0o600)
+	if got, _ := mac(r).Uninstall(backup); got != "restored" || !r.called("networksetup", "-setautoproxyurl", "Wi-Fi", "http://wpad.corp/proxy.pac") ||
+		!r.called("networksetup", "-setautoproxystate", "Wi-Fi", "off") {
+		t.Fatal(got, r.calls)
+	}
+	// Withdrawn: the off is the withdraw's, the PAC comes back on.
+	r.calls = nil
+	os.WriteFile(backup, []byte(`{"services": {"Wi-Fi": {"url": "http://wpad.corp/proxy.pac", "enabled": true}}}`), 0o600)
+	s := mac(r)
+	s.Withdrawn = true
+	if got, _ := s.Uninstall(backup); got != "restored" || r.called("networksetup", "-setautoproxystate", "Wi-Fi", "off") {
+		t.Fatal(got, r.calls)
+	}
+}

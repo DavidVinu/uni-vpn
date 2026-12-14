@@ -427,13 +427,15 @@ func (s *System) Restore(saved *Snapshot) error {
 			// tool or account set since (that account's removal put its own PAC back). Another
 			// PAC: put back only while the service still has our address, on or off; one the
 			// user chose since stays.
-			if svc, ok := now[e.Name]; ok && ((e.URL == "" && !(svc.Enabled && LooksOurs(svc.URL))) || (e.URL != "" && !LooksOurs(svc.URL))) {
+			svc, ok := now[e.Name]
+			if ok && ((e.URL == "" && !(svc.Enabled && LooksOurs(svc.URL))) || (e.URL != "" && !LooksOurs(svc.URL))) {
 				continue
 			}
 			if e.URL != "" {
 				cmds = append(cmds, []string{"networksetup", "-setautoproxyurl", e.Name, e.URL})
 			}
-			if !e.Enabled || e.URL == "" {
+			// Ours switched off by the user (not withdrawn): the backup's PAC comes back off too.
+			if !e.Enabled || e.URL == "" || (ok && !svc.Enabled && !s.Withdrawn) {
 				// Off, or its own address switched off, which Install wrote ours over (setting
 				// an address also switches the rule on).
 				cmds = append(cmds, []string{"networksetup", "-setautoproxystate", e.Name, "off"})
