@@ -1588,7 +1588,12 @@ func (d *Daemon) bindForwarder() {
 	}
 	if retry {
 		d.logf(slog.LevelInfo, "SOCKS port %d is free again", port)
-		d.set(Idle, messages.NotConnected)
+		if m, ok := d.refusedBefore(); ok {
+			// A refusal kept from the last core stays: a page load would send it again.
+			d.set(AuthFailed, m)
+		} else {
+			d.set(Idle, messages.NotConnected)
+		}
 		if d.onceCode != "" {
 			// The one-code setup waited for the port (requestConnectLocked): it goes on now.
 			d.requestConnectLocked()

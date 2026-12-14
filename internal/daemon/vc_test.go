@@ -3,9 +3,46 @@
 package daemon
 
 import (
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/DavidVinu/uni-vpn/internal/credentials"
+	"github.com/DavidVinu/uni-vpn/internal/messages"
 )
+
+// VC-1: a refusal kept from the last core, and the SOCKS port busy at the start (the last core
+// still ending, another proxy): once the port is free the refusal stays, and a page load does
+// not send the refused password again.
+func TestRefusalSurvivesABusySocksPort(t *testing.T) {
+	h := newHarness(t)
+	os.WriteFile(filepath.Join(h.tokenDir, credentials.RefusedName),
+		[]byte(h.cfg.User+"\n"+h.cfg.Host+"\n"+messages.PasswordRejected.Text), 0o600)
+	t.Setenv("FAKE_MODE", "auth_fail")
+	blocker, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(h.cfg.SocksPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := h.start(nil)
+	if _, m := d.snapshot(); m != messages.PortInUse {
+		t.Fatal(m.ID)
+	}
+	blocker.Close()
+	if !waitFor(5*time.Second, func() bool { _, m := d.snapshot(); return m != messages.PortInUse }) {
+		t.Fatal("port not bound")
+	}
+	if s, m := d.snapshot(); s != AuthFailed || m != messages.PasswordRejected {
+		t.Fatal(s, m.ID)
+	}
+	readEOF(t, h.client(), 10*time.Second)
+	time.Sleep(300 * time.Millisecond)
+	if n := len(h.pwLines()); n != 0 {
+		t.Fatalf("the refused password was sent again: %d sign-ins, state %s", n, d.StateName())
+	}
+}
 
 // VC-2: the setup screen posts /api/connect with "auto" whenever nothing is trying. Once a
 // click's tries are over it does not start another series; a click still does.
