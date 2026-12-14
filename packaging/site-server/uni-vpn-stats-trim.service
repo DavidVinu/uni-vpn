@@ -1,0 +1,7 @@
+[Unit]
+Description=Empties vpn.davidvinu.de's access log (the privacy page promises at most 24 hours)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/truncate -s 0 %h/.local/share/uni-vpn-stats/access.log
+ExecStart=/usr/bin/find %h/.local/share/uni-vpn-stats -maxdepth 1 -name access-*.log* -delete

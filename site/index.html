@@ -91,13 +91,13 @@ footer a{color:inherit}
     <h2 data-t="others">Other devices</h2>
     <!-- Without JavaScript: every file, as the list below the button shows them. -->
     <nav class="list" id="list"><noscript>
-      <a href="https://github.com/DavidVinu/uni-vpn/releases/latest/download/uni-vpn.pkg"><span>Mac</span><span class="file">pkg</span></a>
-      <a href="https://github.com/DavidVinu/uni-vpn/releases/latest/download/uni-vpn-setup.exe"><span>Windows</span><span class="file">exe</span></a>
-      <a href="https://github.com/DavidVinu/uni-vpn/releases/latest/download/uni-vpn.deb"><span>Ubuntu, Debian, Mint</span><span class="file">deb</span></a>
-      <a href="https://github.com/DavidVinu/uni-vpn/releases/latest/download/uni-vpn-arm64.deb"><span>Ubuntu, Debian, Mint, ARM processor</span><span class="file">deb</span></a>
-      <a href="https://github.com/DavidVinu/uni-vpn/releases/latest/download/uni-vpn.rpm"><span>Fedora</span><span class="file">rpm</span></a>
-      <a href="https://github.com/DavidVinu/uni-vpn/releases/latest/download/uni-vpn-arm64.rpm"><span>Fedora, ARM processor</span><span class="file">rpm</span></a>
-      <a href="https://github.com/DavidVinu/uni-vpn/releases/latest/download/uni-vpn.apk"><span>Android</span><span class="file">apk</span></a>
+      <a href="/get/uni-vpn.pkg"><span>Mac</span><span class="file">pkg</span></a>
+      <a href="/get/uni-vpn-setup.exe"><span>Windows</span><span class="file">exe</span></a>
+      <a href="/get/uni-vpn.deb"><span>Ubuntu, Debian, Mint</span><span class="file">deb</span></a>
+      <a href="/get/uni-vpn-arm64.deb"><span>Ubuntu, Debian, Mint, ARM processor</span><span class="file">deb</span></a>
+      <a href="/get/uni-vpn.rpm"><span>Fedora</span><span class="file">rpm</span></a>
+      <a href="/get/uni-vpn-arm64.rpm"><span>Fedora, ARM processor</span><span class="file">rpm</span></a>
+      <a href="/get/uni-vpn.apk"><span>Android</span><span class="file">apk</span></a>
     </noscript></nav>
   </section>
 </main>
@@ -107,7 +107,7 @@ footer a{color:inherit}
   <a href="privacy.html" data-t="privacy">Privacy</a>
 </footer>
 <script>
-const BASE = "https://github.com/DavidVinu/uni-vpn/releases/latest/download/";
+const BASE = "/get/"; // the server counts the request, then redirects to the GitHub release
 // The Microsoft Store listing (packaging/windows/msix), empty until it is live. With it, Windows
 // gets the Store as the main button and the setup (needs administrator rights; it reaches the
 // same websites in the same way) as a link below.

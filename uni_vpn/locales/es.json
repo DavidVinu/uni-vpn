@@ -112,6 +112,7 @@
   "settings.about": "Acerca de",
   "settings.log": "Registro",
   "settings.auto_update": "Actualizaciones automáticas",
+  "settings.count_setup": "Contar mi instalación de forma anónima",
   "settings.version": "Versión",
   "settings.devices": "Dispositivos",
   "sync.add": "Añadir un dispositivo",

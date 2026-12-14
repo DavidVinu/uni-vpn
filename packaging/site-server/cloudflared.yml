@@ -1,0 +1,15 @@
+# Cloudflare Tunnel for vpn.davidvinu.de and its statistics, its own tunnel.
+# Route DNS only with this file and the UUID named explicitly:
+#     cloudflared --config <this file> tunnel route dns c62eb343-37c2-424a-9213-91d8e1ab1349 vpn.davidvinu.de
+#     cloudflared --config <this file> tunnel route dns c62eb343-37c2-424a-9213-91d8e1ab1349 stats.davidvinu.de
+tunnel: c62eb343-37c2-424a-9213-91d8e1ab1349
+credentials-file: /home/super1/.cloudflared/c62eb343-37c2-424a-9213-91d8e1ab1349.json
+metrics: 127.0.0.1:19099
+no-autoupdate: true
+
+ingress:
+  - hostname: vpn.davidvinu.de
+    service: http://127.0.0.1:18097
+  - hostname: stats.davidvinu.de
+    service: http://127.0.0.1:18098
+  - service: http_status:404

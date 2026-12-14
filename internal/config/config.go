@@ -69,7 +69,10 @@ type Config struct {
 	OpenConnect    string // "" when not set
 	OCProxy        string // "" when not set
 	AutoUpdate     bool
-	Language       string // "" follows the system, otherwise a code from i18n.Languages
+	// CountSetup: once the first connection worked, the core tells the download site so, with
+	// nothing but the system's name (daemon/setupcount.go). On unless switched off in Settings.
+	CountSetup bool
+	Language   string // "" follows the system, otherwise a code from i18n.Languages
 	// [timing], all in seconds
 	ReadyTimeout   float64
 	ClientWait     float64
@@ -88,7 +91,7 @@ type Config struct {
 // before: Heidelberg.
 func Default() Config {
 	cfg := Config{
-		IdleMinutes: 15, SocksPort: 1080, HTTPPort: 1081, AutoUpdate: true,
+		IdleMinutes: 15, SocksPort: 1080, HTTPPort: 1081, AutoUpdate: true, CountSetup: true,
 		ReadyTimeout: 45, ClientWait: 25, StopGrace: 15, ProbeTimeout: 5, KeyringTimeout: 20,
 		HalfcloseGrace: 60, DemandWindow: 60, RetryInterval: 30, Tick: 5,
 		Backoff: []float64{5, 10, 20, 40, 80, 300},
@@ -224,7 +227,7 @@ const (
 var topKeys = map[string]kind{
 	"host": kStr, "user": kStr, "idle_minutes": kNumber, "socks_port": kInt, "http_port": kInt,
 	"useragent": kStr, "openconnect": kStr, "ocproxy": kStr, "auto_update": kBool, "university": kStr,
-	"language": kStr,
+	"language": kStr, "count_setup": kBool,
 	// unis.ProfileFields
 	"usergroup": kStr, "authgroup": kStr, "username_suffix": kStr, "os": kStr, "no_external_auth": kBool,
 	"mfa": kStr, "totp_separator": kStr, "mfa_portal_url": kStr,
@@ -576,6 +579,8 @@ func (c *Config) setTop(key string, value any) {
 		c.OCProxy = value.(string)
 	case "auto_update":
 		c.AutoUpdate = value.(bool)
+	case "count_setup":
+		c.CountSetup = value.(bool)
 	case "language":
 		c.Language = value.(string)
 	case "idle_minutes":

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/DavidVinu/uni-vpn/internal/config"
@@ -149,7 +150,8 @@ func Run(ctx context.Context, o Options) error {
 	}
 	_, statErr := os.Stat(cfgPath)
 	opts := daemon.Options{ConfigError: configError, LogTail: tail.Lines, ConfigPath: cfgPath,
-		NeedsSetup: errors.Is(statErr, fs.ErrNotExist), APIToken: o.APIToken}
+		NeedsSetup: errors.Is(statErr, fs.ErrNotExist), APIToken: o.APIToken,
+		SetupCountURL: setupCountURL()}
 	if o.Extend != nil {
 		o.Extend(log, &opts)
 	}
@@ -185,4 +187,17 @@ func Run(ctx context.Context, o Options) error {
 		return ErrPortsTaken
 	}
 	return nil
+}
+
+// setupCountURL is daemon.SetupCountURL; UNI_VPN_SETUP_COUNT_URL replaces it, and a value that
+// is no http(s) address, such as "off", sends nothing (CI's runs of the real core, which connect
+// to a fake gateway).
+func setupCountURL() string {
+	if url, ok := os.LookupEnv("UNI_VPN_SETUP_COUNT_URL"); ok {
+		if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {
+			return url
+		}
+		return ""
+	}
+	return daemon.SetupCountURL
 }

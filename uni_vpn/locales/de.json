@@ -112,6 +112,7 @@
   "settings.about": "Über",
   "settings.log": "Protokoll",
   "settings.auto_update": "Automatische Updates",
+  "settings.count_setup": "Einrichtung anonym mitzählen",
   "settings.version": "Version",
   "settings.devices": "Geräte",
   "sync.add": "Gerät hinzufügen",
