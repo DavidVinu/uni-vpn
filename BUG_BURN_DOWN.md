@@ -2429,3 +2429,40 @@ three Medium.
 - Two Windows accounts: after one account's rollback, the other keeps running the bad version
   until its next login; the tray started "as administrator" by hand ignores clicks.
 - scutil's text layout is trusted (no value a network controls found there).
+
+## December burn-down, round 6
+
+Scope: the branch after round 5 (fec0f47), five reviewers: round 5's fixes; the proxy rule as
+one state machine (a model driving the real sysproxy and guard code against stateful fakes for
+Windows setup and package, three kinds of Mac, GNOME, KDE and Xfce, 20 to 24 event sequences
+from 4 starting settings each); the core's daily flows; the live CI; the apps and phones.
+CI of fec0f47: all 23 pull-request jobs green, including the Store package (the rule reached the
+real registry). **No Critical or High.** Three Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| VA-1 | Windows package: should the Store withhold the unvirtualized-registry capability, the package's own write would land in its private copy without an error, and browsers would never get the rule | Medium | fixed: after its own write the package reads the value from outside (reg.exe query) and writes with reg.exe when it differs; the CI test checks which path wrote |
+| VB-1 | Linux (GNOME, KDE) with Clash Verge Rev: it switches the rule off and leaves its own address at each start, and nothing put ours back (the Linux side of UC-1) | Medium | fixed: Cover puts the rule back when the setting is off with another tool's address (TestLinuxCoverPutsTheRuleBackAfterAnotherToolSwitchedItOff) |
+| VC-2 | The setup screens (page, iPhone, Android) asked the core to connect again whenever it was idle, undoing the retry bound: 49 sign-ins (Duo pushes) in 8 s against a failing gateway | Medium | fixed: the screens' own requests stop once a click's tries are over; a click still connects (TestSetupScreenKeepsTheRetryBound) |
+
+### Fixed with this round (Low)
+
+- Proxy rule: a failed reinstate is tried again; an old core's withdraw no longer overwrites
+  the backup; a withdraw counts only when the setting itself was ours; uninstall on the Mac and
+  on Windows puts back a backup only where the rule is still ours.
+- A refused password survives a busy SOCKS port at start; a code refused for good is kept like a
+  refused password; a lid closed while connecting shows "not connected", not "Disconnected";
+  Linux ocproxy's "Set up tun script failed" is no password failure.
+- Mac app: the Login Items alert no longer holds up the status poll; after going back from an
+  update the menu bar app moves to the app in /Applications; a failed switch to an updated app
+  no longer blocks later ones. Linux app: an otpauth link as the first argument works.
+- Tunnel tests wait longer for a ready tunnel on a loaded machine (one flaky run seen).
+
+### Left as they are (Low), round 6
+
+- Windows: a tool that clears AutoConfigURL looks like the user's choice (uninstall then leaves
+  it empty); while the package's registry stays virtualized it does not see the user's later
+  changes; the Store must approve unvirtualizedResources (Partner Center, with a reason).
+- A real wrong password on a gateway whose message is not "Login failed" is tried once per
+  restart; uninstall does not know a non-default port's old plain address; a Mac standard
+  account set up while another account holds the port keeps a foreign PAC on a service, silently.
