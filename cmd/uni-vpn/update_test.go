@@ -100,6 +100,20 @@ func TestSelftestReadsTheConfig(t *testing.T) {
 	}
 }
 
+// WD-4: the smoke test runs a version that is not installed yet, so it never writes the file,
+// also where Load would write a retired university as "other".
+func TestSelftestLeavesTheConfigAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	text := "university = \"tu-dresden\"\nuser = \"ab12cdef\"\n"
+	os.WriteFile(path, []byte(text), 0o600)
+	if rc := run([]string{"--config", path, "--version", "--selftest"}); rc != 0 {
+		t.Fatal(rc)
+	}
+	if b, _ := os.ReadFile(path); string(b) != text {
+		t.Fatalf("%q", b)
+	}
+}
+
 func TestTrialNoteForTheLog(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "app")
 	os.MkdirAll(filepath.Join(root, "bin"), 0o755)

@@ -1106,11 +1106,12 @@ func (d *Daemon) forgetSignIn() {
 	d.forgetRefusal()
 }
 
-// passwordRefused: the gateway's "Login failed." on the password, or its refusal of the code
-// from the stored secret, which the next core keeps. Not AuthRejected: openconnect's exit code 1
-// alone gives it, also after the password was accepted.
+// passwordRefused: the gateway's "Login failed." on the password, which the next core keeps.
+// Not AuthRejected: openconnect's exit code 1 alone gives it, also after the password was accepted.
+// Not TOTPRejected: a refused code can have a cause that passes (a clock not yet set, another
+// device that took the window), so the next core tries again.
 func passwordRefused(m messages.Message) bool {
-	return m == messages.PasswordRejected || m == messages.AppendRejected || m == messages.TOTPRejected
+	return m == messages.PasswordRejected || m == messages.AppendRejected
 }
 
 func (d *Daemon) forgetRefusal() {
@@ -2384,8 +2385,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 					d.signedIn = [2]int{}
 					d.forgetSignIn()
 				}
-				// A typed code refused says nothing about the stored secret the next core uses.
-				if _, once := tunnel.IsOnce(secret); passwordRefused(message) && !(once && message == messages.TOTPRejected) {
+				if passwordRefused(message) {
 					_ = os.WriteFile(filepath.Join(d.opts.TokenDir, credentials.RefusedName),
 						[]byte(d.cfg.User+"\n"+d.cfg.Host+"\n"+message.Text), 0o600)
 				}

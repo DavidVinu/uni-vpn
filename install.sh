@@ -34,6 +34,17 @@ if [ "$mode" != setup ]; then
   extra=("${filtered[@]:-}")
 fi
 
+# The Go core lives in this folder or in the one the downloads use: this Python-era installer
+# would register itself over it.
+case "$(uname -s)" in
+  Darwin) go_app="$HOME/Library/Application Support/uni-vpn/app" ;;
+  *) go_app="${XDG_DATA_HOME:-$HOME/.local/share}/uni-vpn/app" ;;
+esac
+if [ -e bin/uni-vpn-core ] || [ -e "$go_app/bin/uni-vpn-core" ]; then
+  echo "The current Uni VPN is installed here; this old installer would break it. See https://vpn.davidvinu.de"
+  exit 1
+fi
+
 say() { echo "-> $*"; }
 
 run_root() {

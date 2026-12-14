@@ -2756,6 +2756,9 @@ func TestPACPassesEverythingElseToTheManualProxy(t *testing.T) {
 // VB-6: a reinstate the system refused keeps the marker and is tried again at the next tick,
 // and the same refusal is logged once.
 func TestAFailedReinstateIsTriedAgain(t *testing.T) {
+	if platform.IsMacOS {
+		t.Skip("macOS: Cover puts the rule back, so a failed reinstate drops the marker (reinstateRule)")
+	}
 	h := newHarness(t)
 	h.ruleRefused.Store(true)
 	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)

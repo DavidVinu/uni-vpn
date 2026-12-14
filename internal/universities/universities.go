@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -56,7 +57,10 @@ var (
 func domainOK(s string) bool { return utf8.RuneCountInString(s) <= 253 && domainRE.MatchString(s) }
 
 func hostOK(s string) bool {
-	name, _, _ := strings.Cut(s, ":")
+	name, port, withPort := strings.Cut(s, ":")
+	if n, _ := strconv.Atoi(port); withPort && (n < 1 || n > 65535) {
+		return false
+	}
 	return utf8.RuneCountInString(name) <= 253 && hostRE.MatchString(s)
 }
 

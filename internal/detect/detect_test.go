@@ -373,6 +373,7 @@ func TestSplitAddress(t *testing.T) {
 		"http://vpn.example.edu/":              {"vpn.example.edu", ""},
 		"HTTPS://http://vpn.example.edu.":      {"vpn.example.edu", ""},
 		"vpn.example.edu:8443/a/b":             {"vpn.example.edu:8443", "a/b"},
+		"vpn.example.edu:65535":                {"vpn.example.edu:65535", ""},
 		"vpn.Kassel.de":                        {"vpn.kassel.de", ""}, // Kelvin sign: Python's lower() makes it "k"
 	} {
 		host, group, err := SplitAddress(in)
@@ -385,7 +386,8 @@ func TestSplitAddress(t *testing.T) {
 	if !errors.As(err, &fe) || fe.Field != "usergroup" {
 		t.Errorf("%v", err)
 	}
-	for _, in := range []string{"vpn.İ.edu", "localhost", strings.Repeat("a.", 127) + "abc", "httpſ://vpn.example.edu"} {
+	for _, in := range []string{"vpn.İ.edu", "localhost", strings.Repeat("a.", 127) + "abc", "httpſ://vpn.example.edu",
+		"vpn.example.edu:0", "vpn.example.edu:00000", "vpn.example.edu:65536", "vpn.example.edu:99999"} {
 		if _, _, err := SplitAddress(in); !errors.As(err, &fe) || fe.Field != "host" {
 			t.Errorf("%q: %v", in, err)
 		}

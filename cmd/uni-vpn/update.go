@@ -85,9 +85,10 @@ func recordCrashes(path string) {
 func stopRecordingCrashes() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) }
 
 // selftest reads config.toml as the daemon would, for the updater's test of a new version
-// (updater.smokeTest): a problem in the file is the daemon's to show, a crash is not.
+// (updater.smokeTest): a problem in the file is the daemon's to show, a crash is not. Read only:
+// the version may never be installed.
 func selftest(configArg string) {
-	_, _ = config.Load(configArg)
+	_, _ = config.LoadReadOnly(configArg)
 }
 
 // selfUpdater is what "uni-vpn update" needs of *updater.Updater.

@@ -429,7 +429,12 @@ func Overrides(path string) ([]Setting, error) {
 }
 
 // Load reads config.toml; path "" is DefaultPath. A problem in the file is a *ConfigError.
-func Load(path string) (*Config, error) {
+func Load(path string) (*Config, error) { return loadFile(path, true) }
+
+// LoadReadOnly is Load that never writes the file, for a version that is not installed yet.
+func LoadReadOnly(path string) (*Config, error) { return loadFile(path, false) }
+
+func loadFile(path string, write bool) (*Config, error) {
 	if path == "" {
 		path = DefaultPath()
 	}
@@ -541,7 +546,7 @@ func Load(path string) (*Config, error) {
 	if len(cfg.Backoff) == 0 {
 		return nil, &ConfigError{"'backoff' must not be empty", lineOfKey(text, "backoff", "timing")}
 	}
-	if retired && ownFile(path) {
+	if retired && write && ownFile(path) {
 		// Written out once, so every reader of the file (sync's account, Overrides, the
 		// Python core) sees the gateway. If the file cannot be written, it loads like this again.
 		// Only by its owner: a file replaced by root would belong to root.

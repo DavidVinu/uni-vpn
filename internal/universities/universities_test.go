@@ -349,6 +349,7 @@ func TestCheckFieldNamesTheField(t *testing.T) {
 		{"host", "vpn example"}, {"host", "vpn.example.edu/staff"}, {"mfa", "sms"}, {"os", "beos"},
 		{"usergroup", "a b"}, {"mfa_portal_url", "http://x.example"}, {"authgroup", "a\nb"},
 		{"useragent", int64(5)}, {"no_external_auth", "true"}, {"colour", "red"},
+		{"host", "vpn.example.edu:0"}, {"host", "vpn.example.edu:65536"}, {"host", "vpn.example.edu:99999"},
 	}
 	for _, tt := range tests {
 		_, err := CheckField(tt.name, tt.value, true)

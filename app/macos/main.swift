@@ -194,7 +194,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         statusItem.menu = menu
         render()
         poll()
-        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
+        // Common modes: the poll also runs while an alert or the menu is up.
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
+        RunLoop.main.add(timer, forMode: .common)
         launched = true
         program = stamp(Bundle.main.bundlePath)
         if !CommandLine.arguments.contains("--hidden") || pending != nil {
