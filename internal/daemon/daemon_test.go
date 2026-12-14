@@ -2778,3 +2778,42 @@ func TestAFailedReinstateIsTriedAgain(t *testing.T) {
 		t.Fatal(h.logs.String())
 	}
 }
+
+// WA-L3, WD-2: where the system has no proxy setting to write (i3 or sway without gsettings),
+// the marker goes at the first reinstate: nothing is put back, and uninstall does not read it
+// as withdrawn.
+func TestAnUnavailableReinstateDropsTheMarker(t *testing.T) {
+	h := newHarness(t)
+	h.ruleAnswer.Store("unavailable")
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return !exists(marker) }) {
+		t.Fatal("the marker stays", h.reinstated.Load())
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := h.reinstated.Load(); n != 1 || strings.Contains(h.logs.String(), "is on again") {
+		t.Fatal(n, h.logs.String())
+	}
+}
+
+// WD-3: the Store package kept another rule the user chose since: the marker goes, and the
+// log does not say ours is on again.
+func TestAKeptRuleIsNotLoggedAsOnAgain(t *testing.T) {
+	h := newHarness(t)
+	h.ruleAnswer.Store("kept")
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return !exists(marker) }) {
+		t.Fatal("the marker stays")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if logs := h.logs.String(); strings.Contains(logs, "is on again") || !strings.Contains(logs, "another rule") {
+		t.Fatal(logs)
+	}
+}

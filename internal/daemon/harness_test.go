@@ -71,6 +71,7 @@ type harness struct {
 	withdrawn     atomic.Int64 // ProxyWithdraw calls
 	reinstated    atomic.Int64 // ProxyInstall calls
 	ruleRefused   atomic.Bool  // ProxyInstall fails, as Windows refusing reg.exe
+	ruleAnswer    atomic.Value // ProxyInstall's result when set ("unavailable", "kept")
 	afterWithdraw atomic.Int64 // of them, after a withdraw
 	knocked       atomic.Int64 // Knock calls
 	cisco         atomic.Bool
@@ -205,6 +206,9 @@ func (h *harness) start(edit func(*Options), before ...func(*Daemon)) *Daemon {
 			h.reinstated.Add(1)
 			if h.ruleRefused.Load() {
 				return "failed", nil
+			}
+			if answer, ok := h.ruleAnswer.Load().(string); ok {
+				return answer, nil
 			}
 			return "ok", nil
 		},

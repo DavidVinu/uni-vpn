@@ -1760,20 +1760,25 @@ func knock(port int) {
 }
 
 // reinstateRule puts back the rule that portHeld switched off, or setup left off, once the
-// status port is ours (sysproxy.WithdrawnName). A failed or unreadable setting keeps the
-// marker, so the next tick tries again (a session bus not ready yet at login). On macOS Cover puts the rule back, and a standard account's refusal
-// would only repeat.
+// status port is ours (sysproxy.WithdrawnName). A failed setting keeps the marker, so the next
+// tick tries again (a session bus not ready yet at login). On macOS Cover puts the rule back,
+// and a standard account's refusal would only repeat. No setting to write ("unavailable": no
+// gsettings and no KDE) has nothing to put back.
 func (d *Daemon) reinstateRule(port int) {
 	if !d.ruleWithdrawn() {
 		return
 	}
 	result, ok := d.installRule(port, true)
-	on := ok && result != "unavailable"
-	if !on && !platform.IsMacOS {
+	if !ok && !platform.IsMacOS {
 		return
 	}
 	os.Remove(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName))
-	if on {
+	switch {
+	case !ok, result == "unavailable":
+	case result == "kept":
+		// The Store package keeps another rule the user chose since.
+		d.logf(slog.LevelInfo, "The status port is this account's again: another rule for the websites stays")
+	default:
 		d.logf(slog.LevelInfo, "The status port is this account's again: the rule for the websites is on again")
 	}
 }
