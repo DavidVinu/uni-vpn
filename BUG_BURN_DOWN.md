@@ -2617,3 +2617,58 @@ condition is met.
   websites; a built-in Windows VPN or dial-up connection uses its own proxy settings.
 - A failed code setup in Settings makes sync rounds fail until a sign-in code is set up.
 - The back arrow in Settings keeps an account change the university refused (the screen says so).
+
+## December deep hunt
+
+Scope: main at 27dba59, run against real things where earlier rounds read code: every listed
+gateway probed live (46 entries, openconnect 9.12, no credentials); sleep and wake on a real
+openconnect + ocproxy + ocserv stack in network namespaces (8.20, 9.01, 9.12); the real Linux app
+window on WebKitGTK 2.52 and 2.36 under Xvfb; 30 days of logs and a live connect on a real Mac;
+static analyzers, `-race -count=3`, 13 new fuzz targets; a new CI workflow (phones-emulator.yml)
+driving the Android app on emulators (API 29, 35, 36) and the iPhone app on simulators (iOS 18 and
+newest). Three re-audit rounds followed the fixes; the third found no user-facing Medium (one CI-only
+Medium, fixed).
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| MAC-1 | Mac: opening Uni VPN from Launchpad, Spotlight or a uni-vpn:// link starts the .pkg copy in /Applications, whose status request made the core end every "Uni VPN", the updated menu bar item included, until the next login | High | fixed: while the updated app runs (recent request or its process), only the old copy ends and the updated window shows (TestAnOldCopyOpenedNextToTheUpdatedWindowIsHandedOver) |
+| SW-1 | A gateway that ends each session right after it starts got a sign-in about every 8 s (back-off reset at every ready tunnel) | Medium | fixed: the count resets only after a tunnel lasted 60 s; quick drops count on their own (TestTunnelThatDropsRightAfterReadyBacksOff) |
+| SW-2 | Every wake tore down a working tunnel, so the next page load cost a new sign-in (a Duo push per lid close) | Medium | fixed: a wake asks openconnect to reconnect with its cookie (SIGUSR2), again once the network is back, and tears down only after 20 s or when the cookie is gone; Windows keeps the teardown (no pause signal) |
+| RC-1 | Round 1 of SW-2: Wi-Fi back late after a wake showed "Connected" for up to 20 s and then signed in anyway | Medium | fixed with the re-ask once the gateway answers |
+| RC-4 | CI would fail from 2026-12-23 (the Go core dropped TAMU, the Python reference did not) | Medium | fixed: same retirement table in both cores, tests pin the clock |
+| EMU-1 | Android: the VPN the user left on stayed off after Android killed the app (a VPN service killed with SIGKILL is never restarted, START_STICKY or not) | Medium | fixed: the app's next process turns it back on (found by the emulator run) |
+| RA2-1 | Round 2 of EMU-1: the restore called VpnService.prepare() at every process start, which takes the VPN from another app | High | fixed before release: prepare() only when the VPN is wanted, off and no other app's VPN is on; the boot receiver uses the same check |
+| RA3-1 | A new daemon test did not build on Windows | Medium (CI) | fixed |
+
+### Fixed with this hunt (Low)
+
+- "Please upgrade your AnyConnect Client" (Kassel) is web sign-in, not a wrong password; "Cookie
+  was rejected by server" is tried again.
+- Texas A&M retires its Cisco VPN on 2026-12-23 (Texas time): it leaves the list then, settings
+  stay, and an unreachable or non-VPN gateway says so instead of "No internet" or "check the
+  password".
+- Setup suggests Duo push when the gateway's form mentions Duo (NCSU).
+- Go 1.26.12 (four standard-library advisories, none reachable).
+- App windows show "Not running" instead of a blank page while the core is down (all three).
+- Linux window: outside links stay out when no browser starts; Copy in the log; Ctrl+W, Ctrl+Q.
+- Page: the log opens at its newest lines; the language select looks the same in WebKitGTK;
+  pasting a picture without clipboard support points to the other ways.
+- Android: the widget says on or off to TalkBack; turning the phone keeps error texts and a typed
+  password; the "not running" and "port taken" pages scroll.
+- A second wake inside the first one's window gets its own wait; failures before a ready tunnel do
+  not lengthen the wait after a quick drop.
+
+### Left as they are (Low), deep hunt
+
+- iPhone tunnel: each stalled download holds about 215 KB, so 128 at once come near the
+  extension's 50 MB limit (needs a connection limit, not seen on a device).
+- A hung openconnect and ocproxy keep "Connected" with every page failing (no liveness check).
+- A wake costs about 1 s more when the gateway takes over 1 s to accept the reconnect; pages
+  opened before the wake was noticed can hang up to about 15 s (0 sign-ins).
+- Linux: with no browser at all, an outside link does nothing.
+- Android: restore() can still take the VPN slot from a VPN that excludes Uni VPN from its tunnel.
+- Universities have one name for all languages ("Heidelberg University" on the German page).
+- Twelve gateway certificates renew before 2027-03 (nothing pinned); Flensburg and Halle label
+  the password "PASSCODE:" (needs an account to check).
+- Mac: the menu bar app asks for the status every 3 s also while hidden; old Python-era files
+  stay in ~/.local/bin.
