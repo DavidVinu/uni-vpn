@@ -2389,3 +2389,43 @@ gone out), two Medium.
 - A declined Duo push is not kept across a restart; a password changed outside the app shows
   "refused" until Try again.
 - CI does not cancel superseded push runs of a pull request's branch.
+
+## December burn-down, round 5
+
+Scope: the branch after round 4 (1e86dbc, with main's PR #92), five reviewers: round 4's
+fixes; a Windows, a Mac and a Linux plus phones user's whole journey; CI, release, sync with an
+older device in the group (main's devsync against this branch's, both directions), and a
+security pass over everything new. CI of 1e86dbc: every job green but the Intel Mac runtime
+build, which builds from source before main's monthly cache exists. **No Critical.** One High,
+three Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| UC-1 | Mac with Clash Verge Rev: it leaves its own address, switched off, on Wi-Fi at each start, and neither the guard nor the core put our rule back (any other address counted as the user's), so the listed websites went direct | High | fixed: a switched-off address that is not ours counts as unset, in the guard (version 2) and in the core's own Cover (TestAnAddressSwitchedOffIsNotKept, TestMacCoverReplacesAnAddressSwitchedOff) |
+| UD-1 | Linux: uninstalling switched off a proxy setting the user chose after installing (manual proxy, company PAC) | Medium | fixed: restored only while the setting is still our rule; Windows the same (TestLinuxUninstallKeepsALaterChoice) |
+| UE-1, UA-2 | Sync from an install set up for FAU or TU Dresden sent "other" without a gateway, so the linked device stayed at setup | Medium | fixed: config.toml is rewritten once to "other" with the old gateway, group and suffix (TestRetiredUniversitySyncsItsGateway) |
+| UB-1 | Windows package in S mode (only Store apps, reg.exe blocked): the rule never went on, silently | Medium | fixed: the package writes the registry itself with write virtualization off (reg.exe as fallback); a failed rule is logged. Checked by the windows-msix CI job |
+
+### Fixed with this round (Low)
+
+- A refused password is kept across restarts only for the gateway's own "Login failed"
+  verdicts, not for an unknown exit; a sign-in newer than the verdict wins. "Session terminated
+  by server", "Set up tun device failed" and "Client connection terminated" are no password
+  failures.
+- Linux: installing again backs up a later choice of the user; a withdraw for another account
+  puts back what the rule replaced (another PAC, auto-detect). Windows and Linux backups never
+  keep our own rule. The withdraw marker is written before the withdraw.
+- A standard Mac account keeps connecting with a version-1 guard; setup, Repair and the .pkg
+  bring version 2.
+
+### Left as they are (Low), round 5
+
+- Mac standard account with a version-1 guard and Clash Verge: fixed after its next .pkg or
+  Repair (the guard never comes with automatic updates).
+- Mac: a foreign PAC the user switches off after the install is replaced by ours; trashing the
+  app on a standard account whose setup replaced a proxy setting asks for an administrator's
+  password; the app put back from the Trash after the guard removed itself needs Repair; a busy
+  guard can count as missing; the Intel runtime cache delays security fixes up to a month.
+- Two Windows accounts: after one account's rollback, the other keeps running the bad version
+  until its next login; the tray started "as administrator" by hand ignores clicks.
+- scutil's text layout is trusted (no value a network controls found there).
