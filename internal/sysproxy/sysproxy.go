@@ -550,6 +550,13 @@ func (s *System) Cover(httpPort int, backup string) {
 		// The package keeps a proxy server set by hand beside the empty setting (InstallOnce).
 		if now, err := s.WinGet(); err == nil && now == "" && !s.Withdrawn {
 			if _, err := os.Stat(backupOr(backup)); err == nil && !(s.Packaged && s.State(httpPort) == "foreign") {
+				// Without Uni VPN the setting would have stayed empty: uninstalling keeps it so.
+				if saved := loadBackup(backupOr(backup)); saved != nil && saved.Windows != nil && saved.Windows.URL != "" {
+					saved.Windows.URL = ""
+					if data, err := saved.MarshalJSON(); err == nil {
+						_ = os.WriteFile(backupOr(backup), data, 0o666)
+					}
+				}
 				_, _ = s.Install(httpPort, backup)
 			}
 		}

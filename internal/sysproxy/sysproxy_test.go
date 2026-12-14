@@ -1740,3 +1740,29 @@ func TestWindowsPackageCoverKeepsAManualProxy(t *testing.T) {
 		}
 	}
 }
+
+// XC-1: a PAC before the install; the user switched "Use setup script" off and Cover put our
+// rule back. Uninstalling keeps the setting empty, as it would be without Uni VPN.
+func TestWindowsUninstallKeepsTheEmptySettingCoverReplaced(t *testing.T) {
+	reg := &registry{url: "http://wpad.corp/proxy.pac"}
+	s := windowsSystem(reg)
+	backup := tempBackup(t, "backup.json")
+	if r, _ := s.Install(1081, backup); r != "replaced" {
+		t.Fatal(r)
+	}
+	reg.url = ""
+	s.Cover(1081, backup)
+	if !IsOurs(reg.url, 1081) {
+		t.Fatal("not covered:", reg.url)
+	}
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "" {
+		t.Fatal(r, reg.url)
+	}
+	// Without Cover the PAC comes back.
+	reg.url = "http://wpad.corp/proxy.pac"
+	backup = tempBackup(t, "b2.json")
+	s.Install(1081, backup)
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://wpad.corp/proxy.pac" {
+		t.Fatal(r, reg.url)
+	}
+}
