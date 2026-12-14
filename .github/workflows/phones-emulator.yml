@@ -1,0 +1,1091 @@
+# Smoke runs of the phone apps on an Android emulator and in an iPhone simulator, driven from
+# outside the app (adb and uiautomator, simctl): no signing secrets, so forks run it too.
+# Android: the debug APK on the oldest Android the app supports (10, API 29), Android 15 and
+# the newest; setup in German and English, turning the phone, dark mode, large text, Back on
+# every screen, Android ending the app (am kill, kill -9 with the VPN on), the VPN and
+# notification prompts (refused and allowed), the first sign-in against a gateway that does
+# not exist, the Quick Settings tile, the widget (best effort) and a TalkBack name on every
+# clickable element. iPhone: the oldest iOS 18 and the newest simulator; launch, the core
+# changing hands in the background, process death, dark mode, the largest Dynamic Type,
+# German. Each fails on a crash or ANR; screenshots, trees and logs are artifacts.
+name: phones-emulator
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phones-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UNI_VPN_VERSION: 0.1.${{ github.run_number }}
+
+jobs:
+  android-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android NDK and SDK parts
+        run: |
+          for attempt in 1 2 3; do
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0" > /dev/null && break
+            [ "$attempt" = 3 ] && exit 1
+            sleep 10
+          done
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          sudo apt-get install -y -qq autoconf automake libtool pkg-config > /dev/null
+      # The same cache as ci.yml's android job: openconnect and ocproxy take minutes.
+      - uses: actions/cache@v4
+        with:
+          path: app/android/build/native
+          key: android-native-${{ hashFiles('packaging/android/build-native.sh') }}
+      - name: Debug APK (the download page's build, no upload key needed)
+        run: |
+          packaging/android/build-apk.sh "$GITHUB_SHA" assembleWebsiteDebug
+          cp app/android/app/build/outputs/apk/website/debug/app-website-debug.apk uni-vpn-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phones-emulator-apk
+          path: uni-vpn-debug.apk
+          retention-days: 3
+
+  android-emulator:
+    needs: android-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        # minSdk 29 (Android 10) is the oldest the app installs on; 35 is Android 15; 36 the newest.
+        api-level: [29, 35, 36]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: phones-emulator-apk
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: The smoke driver
+        run: |
+          mkdir -p phone-smoke
+          cat > phone-smoke/android_smoke.py <<'PY'
+          """Smoke run of the Android app on an emulator, driven with adb and uiautomator only.
+
+          Usage: python3 android_smoke.py API_LEVEL APK OUT_DIR
+
+          Fails (exit 1) on a crash or ANR of the app, a panic of its core, a clickable element that
+          TalkBack cannot name, or a flow that does not get where it should. The home screen widget is
+          best effort: launchers differ, so it only warns.
+          """
+          import os
+          import re
+          import subprocess
+          import sys
+          import time
+          import xml.etree.ElementTree as ET
+
+          PKG = "de.davidvinu.univpn"
+          ACTIVITY = PKG + "/.MainActivity"
+          TILE = PKG + "/.VpnTileService"
+          API = int(sys.argv[1])
+          APK = sys.argv[2]
+          OUT = sys.argv[3]
+          os.makedirs(OUT, exist_ok=True)
+
+          problems = []   # fail the job
+          warnings = []   # reported only
+          shots = 0
+
+          # The core's texts (uni_vpn/locales), as the app shows them.
+          EN = {
+              "setup_here": "Set up on this phone", "find": "Find your university", "not_listed": "Not listed",
+              "next": "Next", "sign_in": "Sign in", "username": "Username", "password": "Password",
+              "vpn_address": "VPN address", "code": "Sign-in code", "none": "None", "finish": "Finish",
+              "try_again": "Try again", "done": "Done", "settings": "Settings", "language": "Language",
+              "log": "Log", "licenses": "Open source licenses", "add_website": "Add a website",
+              "refused": "didn't let Uni VPN turn on",
+          }
+          DE = {"setup_here": "Auf diesem Handy einrichten", "find": "Universität suchen", "not_listed": "Nicht aufgeführt",
+                "next": "Weiter"}
+
+
+          def log(*a):
+              print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+          def problem(text):
+              log("PROBLEM:", text)
+              problems.append(text)
+
+
+          def warn(text):
+              log("warning:", text)
+              warnings.append(text)
+
+
+          def adb(*args, timeout=120, check=False):
+              r = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout)
+              if check and r.returncode != 0:
+                  raise RuntimeError(f"adb {' '.join(args)}: {r.stderr.strip()}")
+              return r.stdout
+
+
+          def sh(cmd, timeout=120):
+              return adb("shell", cmd, timeout=timeout)
+
+
+          def wait_boot():
+              adb("wait-for-device", timeout=300)
+              for _ in range(150):
+                  if sh("getprop sys.boot_completed").strip() == "1":
+                      break
+                  time.sleep(2)
+              wake()
+
+
+          def wake():
+              sh("input keyevent KEYCODE_WAKEUP")
+              sh("wm dismiss-keyguard")
+              sh("svc power stayon true")
+
+
+          def press(key):
+              sh(f"input keyevent {key}")
+              time.sleep(1.5)
+
+
+          def back():
+              press("KEYCODE_BACK")
+
+
+          def home_key():
+              press("KEYCODE_HOME")
+
+
+          def hide_keyboard():
+              if "mInputShown=true" in sh("dumpsys input_method"):
+                  back()
+
+
+          # --- The screen -----------------------------------------------------------------------------
+
+          def parse_bounds(b):
+              m = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", b or "")
+              return tuple(int(x) for x in m.groups()) if m else (0, 0, 0, 0)
+
+
+          def dump():
+              """The window's accessibility tree, or None (uiautomator refuses while something animates)."""
+              for _ in range(6):
+                  out = sh("uiautomator dump /sdcard/ui.xml", timeout=60)
+                  if "dumped" in out:
+                      text = adb("exec-out", "cat", "/sdcard/ui.xml")
+                      try:
+                          return ET.fromstring(text)
+                      except ET.ParseError:
+                          pass
+                  time.sleep(1.5)
+              return None
+
+
+          def nodes(root):
+              return [] if root is None else list(root.iter("node"))
+
+
+          def label(n):
+              return (n.get("text") or "") + " " + (n.get("content-desc") or "")
+
+
+          def find(root, text, exact=False, cls=None, desc_only=False):
+              for n in nodes(root):
+                  if cls and n.get("class") != cls:
+                      continue
+                  values = [n.get("content-desc") or ""] if desc_only else [n.get("text") or "", n.get("content-desc") or ""]
+                  for value in values:
+                      if (value.strip() == text) if exact else (text in value):
+                          return n
+              return None
+
+
+          def gone(text, timeout=15, exact=True):
+              end = time.time() + timeout
+              while time.time() < end:
+                  if find(dump(), text, exact=exact) is None:
+                      return True
+                  time.sleep(1)
+              return False
+
+
+          def wait_for(*texts, timeout=60, exact=False):
+              """The first node showing one of texts; None after timeout."""
+              end = time.time() + timeout
+              while time.time() < end:
+                  root = dump()
+                  for t in texts:
+                      n = find(root, t, exact=exact)
+                      if n is not None:
+                          return n
+                  time.sleep(1)
+              return None
+
+
+          def tap(n, long=False):
+              x1, y1, x2, y2 = parse_bounds(n.get("bounds"))
+              x, y = (x1 + x2) // 2, (y1 + y2) // 2
+              sh(f"input swipe {x} {y} {x} {y} 1200" if long else f"input tap {x} {y}")
+              time.sleep(1.5)
+
+
+          def tap_text(text, timeout=30, exact=False):
+              n = wait_for(text, timeout=timeout, exact=exact)
+              if n is None:
+                  return False
+              # The clickable element around the text (Compose merges a button's text into it).
+              tap(n)
+              return True
+
+
+          def type_into(field_text, value, index=None):
+              """Taps the text field showing field_text (its label or value) and types value."""
+              root = dump()
+              fields = [n for n in nodes(root) if n.get("class") == "android.widget.EditText"]
+              target = None
+              for n in fields:
+                  if field_text and field_text in " ".join(label(c) for c in n.iter("node")) + " " + (n.get("hint") or ""):
+                      target = n
+                      break
+              if target is None and index is not None and index < len(fields):
+                  target = fields[index]
+              if target is None and fields and index is None:
+                  target = fields[0]
+              if target is None:
+                  return False
+              tap(target)
+              sh("input text " + value)
+              time.sleep(1)
+              return True
+
+
+          def field_values(root):
+              return [n.get("text") or "" for n in nodes(root) if n.get("class") == "android.widget.EditText"]
+
+
+          def shot(name):
+              global shots
+              shots += 1
+              base = os.path.join(OUT, f"{API}-{shots:02d}-{name}")
+              with open(base + ".png", "wb") as f:
+                  f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
+              root = dump()
+              if root is not None:
+                  with open(base + ".xml", "wb") as f:
+                      f.write(ET.tostring(root))
+              return root
+
+
+          def check(name, root=None):
+              """Screenshot, TalkBack names, raw catalog keys, and no crash so far."""
+              root = shot(name) if root is None else root
+              if root is None:
+                  warn(f"{name}: no accessibility tree (uiautomator)")
+                  return root
+              for n in nodes(root):
+                  if n.get("package") != PKG:
+                      continue
+                  actionable = any(n.get(a) == "true" for a in ("clickable", "long-clickable", "checkable"))
+                  if actionable and n.get("class") != "android.widget.EditText":
+                      names = [label(c).strip() for c in n.iter("node")]
+                      if not any(names):
+                          problem(f"{name}: a {n.get('class')} at {n.get('bounds')} has no text or content description for TalkBack")
+                  text = (n.get("text") or "").strip()
+                  # A text the core's catalog did not translate shows as its key ("phone.setup_here").
+                  if re.fullmatch(r"[a-z_]+(\.[a-z0-9_]+){1,3}", text) and not re.search(r"\.(de|edu|com|org|net|ch|at|uk|hk|cn|tw|fr|es)$", text):
+                      problem(f"{name}: raw text key on screen: {text!r}")
+              crashes(name)
+              return root
+
+
+          def rotate(quarter):
+              sh("settings put system accelerometer_rotation 0")
+              sh(f"settings put system user_rotation {quarter}")
+              time.sleep(3)
+
+
+          def dark(on):
+              sh("cmd uimode night " + ("yes" if on else "no"))
+              time.sleep(3)
+
+
+          def pid(name):
+              return sh(f"pidof {name}").split()
+
+
+          def resumed():
+              out = sh("dumpsys activity activities")
+              m = re.search(r"(mResumedActivity|topResumedActivity|ResumedActivity)[:=].*", out)
+              return m.group(0) if m else ""
+
+
+          def launch():
+              sh(f"am start -W -n {ACTIVITY}")
+              time.sleep(2)
+
+
+          def relaunch_from_recents():
+              # The launcher's way in: brings the existing task back (restores what Android saved).
+              sh(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1")
+              time.sleep(3)
+
+
+          def vpn_on():
+              return "isForeground=true" in sh(f"dumpsys activity services {PKG}/.UniVpnService")
+
+
+          def wait_vpn(on, timeout=30):
+              end = time.time() + timeout
+              while time.time() < end:
+                  if vpn_on() == on:
+                      return True
+                  time.sleep(1)
+              return False
+
+
+          def answer_vpn_prompt(accept):
+              """Android's "Connection request", answered like a user would."""
+              button = None
+              end = time.time() + 20
+              while button is None and time.time() < end:
+                  for node in nodes(dump()):
+                      if node.get("package") == "com.android.vpndialogs" and node.get("resource-id") == ("android:id/button1" if accept else "android:id/button2"):
+                          button = node
+                  if button is None:
+                      time.sleep(1)
+              if button is None:
+                  warn("VPN prompt not found (granted before?)")
+                  return False
+              time.sleep(2.0)  # MainActivity counts a refusal within 1.5 s as Android's own
+              tap(button)
+              return True
+
+
+          def answer_notification_prompt(allow):
+              if API < 33:
+                  return
+              end = time.time() + 15
+              while time.time() < end:
+                  root = dump()
+                  for n in nodes(root):
+                      rid = n.get("resource-id") or ""
+                      if rid.endswith("permission_allow_button" if allow else "permission_deny_button"):
+                          tap(n)
+                          return
+                  time.sleep(1)
+              warn("no notification permission prompt")
+
+
+          # --- Crash, ANR, panic ----------------------------------------------------------------------
+
+          seen_crash = set()
+
+
+          def crashes(where):
+              out = adb("logcat", "-d", "-b", "crash")
+              for block in re.split(r"\n(?=.*FATAL EXCEPTION|.*Fatal signal)", out):
+                  if PKG in block and block not in seen_crash:
+                      seen_crash.add(block)
+                      problem(f"crash (seen at {where}):\n{block[:3000]}")
+              events = adb("logcat", "-d", "-b", "events")
+              for line in events.splitlines():
+                  if ("am_anr" in line or "am_crash" in line) and PKG in line and line not in seen_crash:
+                      seen_crash.add(line)
+                      problem(f"{'ANR' if 'am_anr' in line else 'crash'} (seen at {where}): {line}")
+              core = sh(f"run-as {PKG} cat files/state/core-output.log")
+              for line in core.splitlines():
+                  if re.match(r"^(panic:|fatal error:)", line) and line not in seen_crash:
+                      seen_crash.add(line)
+                      problem(f"core panic (seen at {where}): {line}")
+
+
+          # --- The flows --------------------------------------------------------------------------------
+
+          def set_locale(tag):
+              adb("root")
+              time.sleep(3)
+              adb("wait-for-device")
+              sh(f"setprop persist.sys.locale {tag}; setprop ctl.restart zygote")
+              time.sleep(10)
+              wait_boot()
+              time.sleep(5)
+
+
+          def first_launch(lang, texts):
+              log(f"first launch, {lang}")
+              sh(f"pm clear {PKG}")
+              launch()
+              n = wait_for(texts["setup_here"], texts["find"], timeout=120)
+              if n is None:
+                  problem(f"{lang}: first launch did not reach setup in 120 s")
+                  check(f"{lang}-first-launch-stuck")
+                  return False
+              check(f"{lang}-welcome")
+              if find(dump(), texts["setup_here"]) is not None:
+                  tap_text(texts["setup_here"])
+              if wait_for(texts["find"], timeout=20) is None:
+                  problem(f"{lang}: no university step")
+                  return False
+              check(f"{lang}-university")
+              return True
+
+
+          def german():
+              set_locale("de-DE")
+              if first_launch("de", DE):
+                  type_into(DE["find"], "Heidel")
+                  hide_keyboard()
+                  if wait_for("Heidelberg", timeout=10) is None:
+                      problem("de: the search found no Heidelberg")
+                  check("de-university-search")
+                  dark(True)
+                  check("de-university-dark")
+                  dark(False)
+              set_locale("en-US")
+
+
+          def english_setup():
+              if not first_launch("en", EN):
+                  return False
+              # Welcome first when syncing is available: Back from step 1 goes there, Back there leaves.
+              back()
+              root = dump()
+              if find(root, EN["setup_here"]) is not None:
+                  back()
+              if PKG in resumed():
+                  problem("Back on the first setup page did not leave the app")
+              relaunch_from_recents()
+              if find(dump(), EN["setup_here"]) is not None:
+                  tap_text(EN["setup_here"])
+              if wait_for(EN["find"], timeout=20) is None:
+                  problem("relaunched after Back: no setup")
+                  return False
+
+              # Typed text survives turning the phone (rememberSaveable).
+              type_into(EN["find"], "Heidel")
+              hide_keyboard()
+              rotate(1)
+              root = check("en-university-landscape")
+              if not any("Heidel" in v for v in field_values(root)):
+                  problem("turning the phone lost the university search text")
+              rotate(0)
+
+              # A university that is not listed, whose gateway does not exist: the error path.
+              if not tap_text(EN["not_listed"]):
+                  problem("no 'Not listed' row")
+                  return False
+              if not type_into(EN["vpn_address"], "uni-vpn-ci.invalid", index=1):
+                  problem("no VPN address field")
+                  return False
+              hide_keyboard()
+              tap_text(EN["next"], exact=True)
+              # The gateway check fails; the second factor choice shows all the same.
+              if wait_for(EN["code"], timeout=60) is None:
+                  problem("after the failed gateway check no second factor choice showed")
+                  check("en-detect-failed")
+                  return False
+              check("en-detect-failed")
+              root = dump()
+              choice = [n for n in nodes(root) if n.get("class") == "android.widget.EditText"]
+              if len(choice) >= 2:
+                  tap(choice[-1])
+                  tap_text(EN["none"], exact=True, timeout=10)
+              tap_text(EN["next"], exact=True)
+              if wait_for(EN["sign_in"], timeout=20, exact=True) is None:
+                  problem("no sign-in step after Next")
+                  return False
+              type_into(EN["username"], "ab123", index=0)
+              hide_keyboard()
+              type_into(EN["password"], "not-a-password", index=1)
+              hide_keyboard()
+              check("en-sign-in")
+
+              # Android ends the app in the background: setup goes on where it was.
+              core_before = pid("libunivpn.so")
+              home_key()
+              sh(f"am kill {PKG}")
+              time.sleep(3)
+              if pid(PKG):
+                  warn("am kill did not end the app (still cached?)")
+              else:
+                  left = [p for p in pid("libunivpn.so") if p in core_before]
+                  if left:
+                      problem(f"the core outlived its app after am kill (pid {left}): the next core finds its port taken")
+              relaunch_from_recents()
+              n = wait_for(EN["sign_in"], EN["find"], EN["setup_here"], timeout=60, exact=True)
+              root = check("en-after-process-death")
+              if n is None or (n.get("text") or "").strip() != EN["sign_in"]:
+                  problem("after Android ended the app, setup did not come back on its sign-in step")
+              elif not any("ab123" in v for v in field_values(root)):
+                  problem("after Android ended the app, the username was gone")
+              if len(pid("libunivpn.so")) != 1:
+                  problem(f"cores running after the restart: {pid('libunivpn.so')}")
+              if find(root, "Another app is in the way") is not None:
+                  problem("after the restart the app says another app holds its port")
+
+              # Back on the sign-in step goes to step 1, not out of the app.
+              back()
+              if wait_for(EN["find"], timeout=10) is None:
+                  problem("Back on the sign-in step did not go to step 1")
+              tap_text(EN["next"], exact=True)
+              if wait_for(EN["sign_in"], timeout=20, exact=True) is None:
+                  problem("Next on step 1 after Back did not reach the sign-in step")
+                  return False
+              tap_text(EN["next"], exact=True)
+              # A password lost on the way (it should not be: rememberSaveable) is typed again.
+              if wait_for("Enter your password", timeout=4) is not None:
+                  warn("the password was gone after Back and Next")
+                  type_into(EN["password"], "not-a-password", index=1)
+                  hide_keyboard()
+                  tap_text(EN["next"], exact=True)
+
+              # The first sign-in cannot work: the page must end with a way on, not a spinner.
+              n = wait_for(EN["finish"], EN["try_again"], timeout=180, exact=True)
+              root = check("en-sign-in-error")
+              if n is None:
+                  problem("the first sign-in against a gateway that does not exist never ended (no Finish or Try again in 180 s)")
+                  return False
+              if find(root, EN["finish"], exact=True) is None:
+                  warn("no Finish button, only Try again")
+                  return False
+              tap_text(EN["finish"], exact=True)
+              check("en-not-connected")
+              return True
+
+
+          def turn_on_from_done():
+              # "Done" turns the VPN on: Android's prompt. Refused first, then allowed from Home.
+              if not tap_text(EN["done"], exact=True):
+                  problem("no Done button at the end of setup")
+                  return False
+              answer_vpn_prompt(accept=False)
+              time.sleep(2)
+              root = check("en-vpn-refused")
+              if find(root, EN["refused"]) is not None:
+                  problem("a refusal by the user was taken for Android's own (vpn_refused dialog)")
+              if vpn_on():
+                  problem("VPN on although the prompt was refused")
+              switch = None
+              for n in nodes(dump()):
+                  if n.get("package") == PKG and n.get("checkable") == "true":
+                      switch = n
+              if switch is None:
+                  problem("no switch on Home")
+                  return False
+              tap(switch)
+              answer_vpn_prompt(accept=True)
+              answer_notification_prompt(allow=False)
+              if not wait_vpn(True, 30):
+                  problem("VPN did not come on after the prompt was allowed")
+                  return False
+              connectivity = sh("dumpsys connectivity")
+              if "proxy.pac" not in connectivity:
+                  problem("the VPN carries no proxy rule (proxy.pac not in dumpsys connectivity)")
+              check("en-home-on")
+              return True
+
+
+          def screens():
+              for quarter, name in ((1, "landscape"), (0, "portrait")):
+                  rotate(quarter)
+                  check(f"en-home-{name}")
+              dark(True)
+              check("en-home-dark")
+              sh("settings put system font_scale 2.0")
+              time.sleep(3)
+              check("en-home-font-200")
+              sh("settings put system font_scale 1.0")
+              dark(False)
+
+              home_marker = EN["add_website"]
+              settings_marker = EN["username"]  # a row only Settings has
+
+              def turned(name):
+                  rotate(1)
+                  check(f"en-{name}-landscape")
+                  rotate(0)
+
+              # Settings, and each screen under it: open, turn, Back.
+              n = find(dump(), EN["settings"], desc_only=True)
+              if n is None:
+                  problem("no Settings button on Home")
+                  return
+              tap(n)
+              if wait_for(settings_marker, timeout=15, exact=True) is None:
+                  problem("Settings did not open")
+                  return
+              check("en-settings")
+              turned("settings")
+              for row, expect, name in ((EN["language"], "English", "language"), (EN["log"], None, "log"),
+                                        (EN["licenses"], "uni-vpn", "licenses")):
+                  if not tap_text(row, timeout=10, exact=True):
+                      problem(f"no {row!r} row in Settings")
+                      continue
+                  if not gone(settings_marker) or (expect and wait_for(expect, timeout=10) is None):
+                      problem(f"{name} did not open")
+                      continue
+                  check(f"en-{name}")
+                  turned(name)
+                  if name == "licenses":
+                      lic = wait_for("uni-vpn", timeout=5)
+                      if lic is not None:
+                          tap(lic)
+                          check("en-license-text")
+                          back()
+                          if wait_for(EN["licenses"], timeout=10, exact=True) is None or find(dump(), settings_marker, exact=True) is not None:
+                              problem("Back on a licence text did not go to the list")
+                  back()
+                  if wait_for(settings_marker, timeout=10, exact=True) is None:
+                      problem(f"Back on {name} did not go to Settings")
+                      relaunch_from_recents()
+              back()
+              if wait_for(home_marker, timeout=10) is None:
+                  problem("Back on Settings did not go to Home")
+                  return
+              if tap_text(home_marker, exact=True):
+                  if not gone(EN["settings"], exact=True) and find(dump(), EN["settings"], desc_only=True) is not None:
+                      problem("Websites did not open")
+                  else:
+                      check("en-websites")
+                      turned("websites")
+                      back()
+                      if wait_for(home_marker, timeout=10) is None:
+                          problem("Back on Websites did not go to Home")
+              back()
+              if PKG in resumed():
+                  problem("Back on Home did not leave the app")
+
+
+          def tile():
+              log("Quick Settings tile")
+              sh(f"cmd statusbar add-tile {TILE}")
+              home_key()
+              was = vpn_on()
+              sh(f"cmd statusbar click-tile {TILE}")
+              if not wait_vpn(not was, 20):
+                  problem(f"the tile did not turn the VPN {'off' if was else 'on'}")
+              sh(f"cmd statusbar click-tile {TILE}")
+              # From the background: Android 14 and later may refuse the service start (the tile then
+              # opens the app instead, which also counts, but says so).
+              if not wait_vpn(was, 20):
+                  if PKG in resumed():
+                      warn("the tile opened the app instead of turning the VPN on from the background")
+                  else:
+                      problem(f"the second tile tap did not turn the VPN {'on' if was else 'off'}")
+              sh("cmd statusbar collapse")
+              if "ForegroundServiceStartNotAllowedException" in adb("logcat", "-d"):
+                  problem("ForegroundServiceStartNotAllowedException in the log")
+              crashes("tile")
+
+
+          def process_death_with_vpn():
+              log("Android ends the app while the VPN is on")
+              if not vpn_on():
+                  warn("VPN off: process death with VPN not tested")
+                  return
+              adb("root")
+              time.sleep(3)
+              adb("wait-for-device")
+              app = pid(PKG)
+              core = pid("libunivpn.so")
+              if not app:
+                  problem("app process not found while the VPN is on")
+                  return
+              sh(f"kill -9 {' '.join(app)}")
+              time.sleep(5)
+              orphans = [p for p in pid("libunivpn.so") if p in core]
+              if orphans:
+                  warn(f"the core outlived the killed app for 5 s (pid {orphans})")
+              # START_STICKY: Android starts the service again, which must come back to foreground.
+              if not wait_vpn(True, 90):
+                  problem("the VPN did not come back after Android ended the app (START_STICKY restart)")
+              else:
+                  time.sleep(10)
+                  if "proxy.pac" not in sh("dumpsys connectivity"):
+                      problem("after the restart the VPN carries no proxy rule")
+                  if len(pid("libunivpn.so")) != 1:
+                      problem(f"cores after the restart: {pid('libunivpn.so')}")
+              crashes("process death with VPN")
+              launch()
+              check("en-after-kill-with-vpn")
+
+
+          def widget():
+              log("home screen widget (best effort)")
+              home_key()
+              w, h = 1080, 2400
+              m = re.search(r"(\d+)x(\d+)", sh("wm size"))
+              if m:
+                  w, h = int(m.group(1)), int(m.group(2))
+              sh(f"input swipe {w // 2} {h // 2} {w // 2} {h // 2} 1500")
+              time.sleep(2)
+              if not tap_text("Widgets", timeout=10):
+                  warn("widget: the launcher offered no Widgets menu")
+                  press("KEYCODE_HOME")
+                  return
+              found = None
+              for _ in range(12):
+                  found = wait_for("Uni VPN", timeout=3)
+                  if found is not None:
+                      break
+                  sh(f"input swipe {w // 2} {int(h * 0.8)} {w // 2} {int(h * 0.3)} 400")
+                  time.sleep(1)
+              if found is None:
+                  warn("widget: Uni VPN not in the widget list")
+                  press("KEYCODE_HOME")
+                  return
+              tap(found)
+              shot("widget-picker")
+              added = tap_text("Add", timeout=5, exact=True)
+              if not added:
+                  x1, y1, x2, y2 = parse_bounds(found.get("bounds"))
+                  sh(f"input draganddrop {(x1 + x2) // 2} {y2 + 80} {w // 2} {h // 3} 2500")
+                  time.sleep(3)
+              ids = sh("dumpsys appwidget").split("AppWidgetIds:", 1)[-1].split("Hosts:", 1)[0]
+              bound = "VpnWidget" in ids
+              shot("widget-home")
+              if not bound:
+                  warn("widget: not placed on the home screen")
+                  press("KEYCODE_HOME")
+                  return
+              was = vpn_on()
+              target = None
+              for n in nodes(dump()):
+                  # The widget's frame (its description), not the app's icon (a text).
+                  if (n.get("content-desc") or "") == "Uni VPN" and n.get("class") == "android.widget.FrameLayout":
+                      target = n
+              if target is None:
+                  warn("widget: placed but not found on screen")
+                  return
+              tap(target)
+              if not wait_vpn(not was, 20):
+                  problem(f"the widget did not turn the VPN {'off' if was else 'on'}")
+              tap(target)
+              if not wait_vpn(was, 20) and PKG not in resumed():
+                  problem("the second widget tap did nothing")
+              crashes("widget")
+
+
+          def main():
+              wait_boot()
+              # Root for the locale switch and for ending the app like Android's memory killer does;
+              # before the log is followed, as adbd restarts.
+              adb("root")
+              time.sleep(3)
+              wait_boot()
+              sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0")
+              adb("install", "-r", APK, timeout=300, check=True)
+              adb("logcat", "-b", "all", "-c")
+              logcat = open(os.path.join(OUT, f"{API}-logcat.txt"), "w")
+              watcher = subprocess.Popen(["adb", "logcat", "-v", "threadtime"], stdout=logcat, stderr=subprocess.STDOUT)
+              try:
+                  german()
+                  if english_setup() and turn_on_from_done():
+                      screens()
+                      launch()
+                      tile()
+                      process_death_with_vpn()
+                  try:
+                      widget()
+                  except Exception as e:  # best effort
+                      warn(f"widget: {e!r}")
+                  crashes("end")
+              except Exception as e:
+                  problem(f"the smoke run itself failed: {e!r}")
+                  try:
+                      shot("driver-error")
+                  except Exception:
+                      pass
+              finally:
+                  try:
+                      rotate(0)
+                  except Exception:
+                      pass
+                  watcher.terminate()
+                  logcat.close()
+              with open(os.path.join(OUT, f"{API}-logcat.txt"), errors="replace") as f:
+                  lines = f.read().splitlines()
+              interesting = [l for l in lines if re.search(r"FATAL EXCEPTION|ANR in|StrictMode|ForegroundService|uni-vpn|AndroidRuntime", l)]
+              with open(os.path.join(OUT, f"{API}-logcat-filtered.txt"), "w") as f:
+                  f.write("\n".join(interesting) + "\n")
+              core = sh(f"run-as {PKG} cat files/state/core-output.log")
+              with open(os.path.join(OUT, f"{API}-core-output.log"), "w") as f:
+                  f.write(core)
+              with open(os.path.join(OUT, f"{API}-summary.md"), "w") as f:
+                  f.write(f"## Android API {API}\n\nProblems ({len(problems)}):\n\n")
+                  f.write("".join(f"- {p}\n" for p in problems) or "none\n")
+                  f.write(f"\nWarnings ({len(warnings)}):\n\n" + ("".join(f"- {w}\n" for w in warnings) or "none\n"))
+              summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary:
+                  with open(summary, "a") as f, open(os.path.join(OUT, f"{API}-summary.md")) as s:
+                      f.write(s.read() + "\n")
+              log(f"{len(problems)} problems, {len(warnings)} warnings, {shots} screenshots")
+              sys.exit(1 if problems else 0)
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          python3 -m py_compile phone-smoke/android_smoke.py
+      - name: Smoke run on Android API ${{ matrix.api-level }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          arch: x86_64
+          # google_apis: adb root works (locale switch, kill -9 like Android's memory killer).
+          target: google_apis
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 6G
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+          # One line: the action runs every line of a script on its own.
+          script: python3 phone-smoke/android_smoke.py ${{ matrix.api-level }} uni-vpn-debug.apk phone-smoke/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-smoke-api-${{ matrix.api-level }}
+          path: phone-smoke/out
+          retention-days: 7
+
+  ios-simulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest iOS 18 a runner carries (the app's deployment target is 18.0), with that
+          # runner's Xcode; and the newest iOS with the Xcode the release build uses.
+          - runner: macos-15
+            ios: oldest-18
+            cache: macos-15-
+          - runner: macos-26
+            ios: newest
+            cache: ""
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build tools
+        run: brew install xcodegen autoconf automake libtool pkg-config
+      # On macos-26 the same cache as ci.yml's ios job; macos-15's Xcode builds its own.
+      - uses: actions/cache@v4
+        with:
+          path: app/ios/build/native
+          key: ios-native-${{ matrix.cache }}${{ hashFiles('packaging/ios/build-native.sh') }}
+      - name: The core for iOS
+        run: packaging/ios/build-core.sh "$GITHUB_SHA"
+      - name: Xcode project
+        run: cd app/ios && xcodegen
+      - name: Simulator (${{ matrix.ios }})
+        run: |
+          xcodebuild -version
+          pick=$(xcrun simctl list -j | python3 -c '
+          import json, sys
+          want = sys.argv[1]
+          data = json.load(sys.stdin)
+          def version(r):
+              return tuple(int(x) for x in r["version"].split("."))
+          runtimes = [r for r in data["runtimes"] if r.get("platform") == "iOS" and r.get("isAvailable")]
+          if want == "oldest-18":
+              runtimes = sorted((r for r in runtimes if version(r)[0] == 18), key=version)
+          else:
+              runtimes = sorted(runtimes, key=version, reverse=True)
+          if not runtimes:
+              sys.exit("no iOS runtime for " + want)
+          r = runtimes[0]
+          phones = [d for d in r.get("supportedDeviceTypes", []) if d.get("productFamily") == "iPhone"]
+          if not phones:
+              phones = [d for d in data["devicetypes"] if d["name"].startswith("iPhone")]
+          print(r["identifier"], phones[-1]["identifier"], r["version"])
+          ' "${{ matrix.ios }}")
+          read -r runtime device version <<< "$pick"
+          echo "iOS $version on $device"
+          udid=$(xcrun simctl create "Smoke iPhone" "$device" "$runtime")
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+          echo "SIM_IOS=$version" >> "$GITHUB_ENV"
+      - name: Build for the simulator
+        run: |
+          cd app/ios
+          xcodebuild -project UniVPN.xcodeproj -scheme UniVPN -configuration Debug \
+            -destination "id=$SIM_UDID" -derivedDataPath build/smoke -quiet build
+          app=$(find build/smoke/Build/Products -path '*iphonesimulator*' -name UniVPN.app -type d | head -n 1)
+          [ -n "$app" ] || { echo "no UniVPN.app" >&2; exit 1; }
+          echo "SIM_APP=$PWD/$app" >> "$GITHUB_ENV"
+      - name: Smoke run in the simulator
+        run: |
+          mkdir -p phone-smoke
+          cat > phone-smoke/ios_smoke.sh <<'SH'
+          #!/usr/bin/env bash
+          # Smoke run of the iPhone app in a simulator without XCUITest: launch, screenshots, the app's
+          # core going away in the background and back in the foreground, process death, dark mode,
+          # the largest Dynamic Type, German. Fails on a crash report of the app, a panic of its core,
+          # or a core that does not run while the app is on screen.
+          # Usage: ios_smoke.sh UDID APP_PATH OUT_DIR
+          set -uo pipefail
+          udid="$1" app="$2" out="$3"
+          bundle=de.davidvinu.univpn
+          mkdir -p "$out"
+          problems=()
+          problem() { echo "PROBLEM: $*"; problems+=("$*"); }
+          marker="$out/.start"
+          touch "$marker"
+
+          xcrun simctl boot "$udid" 2>/dev/null || true
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 2>/dev/null || true
+          xcrun simctl install "$udid" "$app"
+          runtime=$(xcrun simctl list devices -j | python3 -c 'import json,sys
+          for r, ds in json.load(sys.stdin)["devices"].items():
+              for d in ds:
+                  if d["udid"] == sys.argv[1]: print(r.rsplit(".", 1)[-1])' "$udid")
+          n=0
+          shot() {
+            n=$((n + 1))
+            xcrun simctl io "$udid" screenshot "$out/$(printf %02d $n)-$1.png" > /dev/null
+          }
+          launch() {
+            # "de.davidvinu.univpn: 1234". LAUNCH_ARGS split on purpose: one argument each.
+            # shellcheck disable=SC2086
+            pid=$(xcrun simctl launch "$@" "$udid" "$bundle" ${LAUNCH_ARGS:-} | awk '{print $NF}')
+            echo "launched, pid $pid"
+          }
+          alive() { [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; }
+          # The app's core (in its process while on screen) answers on 127.0.0.1:1081 of this Mac: the
+          # simulator shares its network. The proxy rule is open to every app, so no token is needed.
+          core_answers() { curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:1081/proxy.pac | grep -q 200; }
+          wait_core() {
+            for _ in $(seq "${1:-30}"); do core_answers && return 0; sleep 1; done
+            return 1
+          }
+
+          echo "== first launch"
+          launch --terminate-running-process
+          wait_core 40 || problem "first launch: the core did not answer within 40 s"
+          sleep 3
+          shot first-launch
+          # "Uni VPN is not running" comes after 20 s without an answer: look again after that.
+          sleep 20
+          alive || problem "first launch: the app ended"
+          core_answers || problem "first launch: the core stopped answering"
+          shot first-launch-25s
+
+          echo "== background and foreground, three times (the core changes hands, CoreHost.stop/start)"
+          for i in 1 2 3; do
+            xcrun simctl launch "$udid" com.apple.Preferences > /dev/null
+            sleep 8
+            if core_answers; then
+              problem "background $i: the app's core still answers 8 s after the app left the screen"
+            fi
+            launch
+            wait_core 20 || problem "foreground $i: the core did not come back within 20 s"
+            alive || problem "foreground $i: the app ended"
+          done
+          shot after-background-cycles
+
+          echo "== quick switches (2 s apart)"
+          for i in 1 2 3; do
+            xcrun simctl launch "$udid" com.apple.Preferences > /dev/null
+            sleep 2
+            launch
+            sleep 2
+          done
+          wait_core 30 || problem "after quick switches: the core did not come back within 30 s"
+          sleep 22
+          core_answers || problem "after quick switches: no core 22 s later (the 'not running' page)"
+          shot after-quick-switches
+
+          echo "== process death"
+          xcrun simctl terminate "$udid" "$bundle" || true
+          sleep 2
+          core_answers && problem "the core still answers after the app was ended"
+          launch
+          wait_core 40 || problem "after process death: the core did not come back"
+          shot after-process-death
+
+          echo "== dark mode"
+          xcrun simctl ui "$udid" appearance dark
+          launch --terminate-running-process
+          wait_core 40 || problem "dark: no core"
+          sleep 3
+          shot dark
+          xcrun simctl ui "$udid" appearance light
+
+          echo "== largest Dynamic Type"
+          xcrun simctl ui "$udid" content_size accessibility-extra-extra-extra-large
+          launch --terminate-running-process
+          wait_core 40 || problem "large type: no core"
+          sleep 3
+          shot largest-type
+          xcrun simctl ui "$udid" content_size large
+
+          echo "== German"
+          LAUNCH_ARGS="-AppleLanguages (de) -AppleLocale de_DE" launch --terminate-running-process
+          wait_core 40 || problem "German: no core"
+          sleep 3
+          shot german
+          xcrun simctl ui "$udid" appearance dark
+          LAUNCH_ARGS="-AppleLanguages (de) -AppleLocale de_DE" launch --terminate-running-process
+          sleep 6
+          shot german-dark
+          xcrun simctl ui "$udid" appearance light
+          alive || problem "German: the app ended"
+
+          echo "== crash reports and the core's log"
+          reports=$(find ~/Library/Logs/DiagnosticReports -newer "$marker" \( -name 'UniVPN*' -o -name 'Tunnel*' -o -name 'Control*' \) 2>/dev/null)
+          if [ -n "$reports" ]; then
+            problem "crash reports: $reports"
+            # shellcheck disable=SC2086
+            cp $reports "$out/" 2>/dev/null || true
+          fi
+          data=~/Library/Developer/CoreSimulator/Devices/$udid/data
+          find "$data" \( -path '*uni-vpn*' -name '*.log' \) -type f 2>/dev/null | while read -r f; do
+            cp "$f" "$out/core-$(basename "$f")"
+          done
+          if grep -h -E '^(panic:|fatal error:)' "$out"/core-*.log 2>/dev/null; then
+            problem "the core panicked (see core-*.log)"
+          fi
+          xcrun simctl spawn "$udid" log show --last 20m --style compact \
+            --predicate 'process == "UniVPN" AND (messageType == fault OR messageType == error)' > "$out/unified-log-errors.txt" 2>&1 || true
+
+          {
+            echo "## iOS $runtime"
+            echo
+            echo "Problems (${#problems[@]}):"
+            echo
+            if [ ${#problems[@]} -eq 0 ]; then echo "none"; else printf -- '- %s\n' "${problems[@]}"; fi
+          } > "$out/summary.md"
+          cat "$out/summary.md"
+          [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          [ ${#problems[@]} -eq 0 ]
+          SH
+          bash phone-smoke/ios_smoke.sh "$SIM_UDID" "$SIM_APP" "phone-smoke/out-ios-$SIM_IOS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-smoke-${{ matrix.ios }}
+          path: phone-smoke/out-ios-*
+          retention-days: 7
