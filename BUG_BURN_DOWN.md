@@ -2502,3 +2502,41 @@ Medium.
   installed (uninstall is the way out); after Clash's start the rule can stay off up to 5 min.
 - The user switching our rule off and Clash then writing its own address looks like Clash alone.
 - The network stack stops reading after its first read error (no way to trigger it found).
+
+## December burn-down, round 8
+
+Scope: the branch after round 7 (8a65053), five reviewers: round 7's fixes; the proxy rule model
+extended (reboot, Clash starting after the core, Clash switched off while running, Group Policy,
+the user switching Windows "Use setup script" off: about 31 new sequences x 7 kinds of system);
+a fresh read of multi-round paths (markers, connect-loop flags, updater rollback, packaged key
+store) with the full Go suite; the real core driven in headless Chrome through setup, refusals,
+network loss, settings and sync; the live CI (all jobs green). **No Critical, no High.** Three
+Medium.
+
+| # | Bug | Severity | Status |
+|---|---|---|---|
+| XA-1 | A dead one-time code secret cost two refused sign-ins at every core start (privacyIDEA/LinOTP lock all tokens after about 10) | Medium | fixed: a note keyed to a fingerprint of the secret; the next core tries once, then stops sending sign-ins until the secret changes or a click (TestADeadCodeSecretStopsAfterTheSecondCore: refusals 2, 3, 3, 3 instead of 2, 4, 6, 8) |
+| XD-1 | After the retry limit, setup stayed on a "Connecting" spinner reading "Not connected" with no reason, and Finish said "All set" | Medium | fixed on page, iPhone and Android: reason, Try again, and Finish says "Not connected"; the core stops at once with the reason kept (TestTriesOverStopsWithoutTheLastWait, checked in headless Chrome) |
+| XD-2 | Automatic code setup blamed the code when the university's gateway was down | Medium | fixed: the setup shows the real connect failure (TestEnrollSaysTheGatewayFailed) |
+
+### Fixed with this round (Low)
+
+- Windows Store package: Cover keeps a manual proxy that the install step keeps.
+- Windows: Cover over an empty setting records it, so uninstall keeps the user's off.
+- Linux: Cover over another local tool's off records 'none', so uninstall does not put Clash's
+  proxy back.
+- 0.0.0.0, [::], 127.1 and 127.0.1 count as this computer.
+- get.ps1 and install.ps1 also refuse over a Store or 32-bit-path install; README drops -NoGui.
+- Main screen shows the last error after the tries; a typed code older than 60 s is not sent;
+  "Update sign-in code" from the main screen returns there.
+- Windows package: a key that cannot be unsealed shows the locked-passwords message.
+
+### Left as they are (Low), round 8
+
+- A proxy address on the computer's LAN address is not seen as this computer (the address
+  changes with the network).
+- Mac without the guard: uninstall can take another account's withdraw for the user's off.
+- Mac standard account set up while another account holds the port: a company PAC switched off
+  never gets our rule (needs a new guard request).
+- Resuming a failed code step reopens it; retries wait about 25 s for a new code; changing
+  university keeps the old website list.
