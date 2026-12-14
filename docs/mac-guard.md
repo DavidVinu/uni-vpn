@@ -26,12 +26,13 @@ of `/dev/console`, not root) asked for the rule with port P and the program that
 127.0.0.1:P belongs to that account (the system's table of sockets, as in SX-1). Otherwise our
 rule is off.
 
-- On: every enabled service whose rule is ours (any version), unset or switched off gets
-  `http://127.0.0.1:P/proxy.pac?v=V` (another tool's address switched off, as Clash Verge Rev
-  leaves its own, is not in use; since `GuardVersion` 2).
+- On: every enabled service whose rule is ours (any version) or unset gets
+  `http://127.0.0.1:P/proxy.pac?v=V`, and so does one with another local tool's address
+  switched off (at 127.0.0.1, as Clash Verge Rev leaves its own; since `GuardVersion` 2). A
+  company's PAC switched off stays off.
 - Off: every service with our rule on gets it switched off (the address stays, as Withdraw
   left it).
-- A setting that is not ours and on is never touched by the guard. Replacing one stays the user's
+- Any other setting that is not ours is never touched by the guard. Replacing one stays the user's
   step (setup, with an administrator's password where macOS asks), and uninstall puts it back.
 
 So another account's program on the port never gets the browsers of the account at the screen,

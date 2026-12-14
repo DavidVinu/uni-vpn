@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -19,8 +20,8 @@ const GuardSocket = "/var/run/de.davidvinu.uni-vpn.guard.sock"
 
 // GuardVersion is what the guard does: raise it with every change to internal/guard, so that
 // setup and Repair put the newer guard in place (it comes only with the .pkg or an
-// administrator's password, never with the automatic updates). 2: another tool's address
-// switched off gets ours.
+// administrator's password, never with the automatic updates). 2: another local tool's
+// address switched off gets ours.
 const GuardVersion = 2
 
 // GuardSafeVersion is the oldest guard a standard account connects with (daemon Unguarded):
@@ -112,6 +113,14 @@ const defaultHTTPPort = 1081
 // ?v=) at any port, or the plain one at 1081. Another local tool's rule
 // (http://127.0.0.1:1089/proxy.pac of a proxy app) is not.
 func LooksOurs(url string) bool { return reOurs.MatchString(url) || url == PacURL(defaultHTTPPort) }
+
+// OtherLocal: rule is the address of another program of this computer (Clash Verge Rev's
+// http://127.0.0.1:33331/commands/pac), not one of ours. Such a tool leaves it switched off when
+// it switches the system proxy off; a company's PAC switched off is the user's choice.
+func OtherLocal(rule string) bool {
+	u, err := url.Parse(rule)
+	return err == nil && loopback(u.Hostname()) && !LooksOurs(rule)
+}
 
 // installGuarded is Install where the guard runs: it switches our rule on and off itself, so
 // only a setting that is not ours is replaced here (as Apply did, with an administrator's

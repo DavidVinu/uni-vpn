@@ -554,8 +554,9 @@ func (s *System) Cover(httpPort int, backup string) {
 			// Installed before Chrome on Xfce and LXQt got the rule from the session files.
 			s.setSession(httpPort)
 		case "unset":
-			// Another tool's address switched off (Clash Verge Rev writes so at each of its
-			// starts): not the user's choice. Ours switched off stays (the user's, or Withdraw).
+			// Another local tool's address switched off (Clash Verge Rev writes so at each of its
+			// starts): not the user's choice. Ours switched off stays (the user's, or Withdraw),
+			// and so does a company's PAC the user switched off.
 			if now := s.Current(); now != nil && now.othersOff(httpPort) {
 				if _, err := os.Stat(backupOr(backup)); err == nil {
 					_, _ = s.Install(httpPort, backup)
@@ -597,9 +598,10 @@ func (s *System) Cover(httpPort int, backup string) {
 		}
 		return
 	}
-	// Unset, or another tool's address switched off (Clash Verge Rev leaves its own so): not in
-	// use. Ours switched off stays (another account's Withdraw, or the user's).
-	unset := func(svc Service) bool { return !svc.Enabled && (svc.URL == "" || !LooksOurs(svc.URL)) }
+	// Unset, or another local tool's address switched off (Clash Verge Rev leaves its own so):
+	// not in use. Ours switched off stays (another account's Withdraw, or the user's), and so
+	// does a company's PAC the user switched off.
+	unset := func(svc Service) bool { return !svc.Enabled && (svc.URL == "" || OtherLocal(svc.URL)) }
 	backUpNew(backup, now, httpPort, unset)
 	// Known services emptied since the install get the rule again too: installing a network
 	// profile (eduroam's) replaces a service's proxy settings and drops our address with them.
@@ -671,15 +673,15 @@ func backUpNew(backup string, now *Snapshot, httpPort int, keep func(Service) bo
 
 // backUpLatest writes the GNOME and KDE settings in now that are not our rule over the backup's:
 // they are the user's latest choice (a manual proxy set since the install, which replaced
-// ours). Not one switched off with another tool's address (Cover's), and while withdrawn not
-// one switched off with ours (a withdraw by a core from before round 5). Errors are ignored.
+// ours). Not one switched off with another local tool's address (Cover's), and while withdrawn
+// not one switched off with ours (a withdraw by a core from before round 5). Errors are ignored.
 func backUpLatest(backup string, now *Snapshot, httpPort int, withdrawn bool) {
 	saved := loadBackup(backup)
 	if saved == nil {
 		return
 	}
 	ours := func(url string) bool { return IsOurs(url, httpPort) || LooksOurs(url) }
-	notChosen := func(off bool, url string) bool { return off && url != "" && (!ours(url) || withdrawn) }
+	notChosen := func(off bool, url string) bool { return off && url != "" && (withdrawn || OtherLocal(url)) }
 	latest, changed := now.withoutOurs(httpPort), false
 	if g := now.GNOME; g != nil && !(g.Mode == "auto" && ours(g.URL)) && !notChosen(g.Mode == "none", g.URL) &&
 		(saved.GNOME == nil || *saved.GNOME != *latest.GNOME) {
@@ -813,9 +815,9 @@ func (s *System) isForeign(before *Snapshot, httpPort int) bool {
 }
 
 // othersOff: the Linux setting the desktop follows (KDE's, else GNOME's) is switched off with
-// another tool's address left in it.
+// another local tool's address left in it.
 func (snap *Snapshot) othersOff(httpPort int) bool {
-	other := func(url string) bool { return url != "" && !IsOurs(url, httpPort) && !LooksOurs(url) }
+	other := func(url string) bool { return OtherLocal(url) && !IsOurs(url, httpPort) }
 	if k := snap.KDE; k != nil {
 		return (k.Type == "" || k.Type == "0") && other(k.URL)
 	}

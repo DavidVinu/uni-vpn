@@ -1563,3 +1563,56 @@ func TestLinuxUninstallWhileWithdrawnPutsTheBackupBack(t *testing.T) {
 		t.Error("KDE:", r, k.kde())
 	}
 }
+
+// WC-4, WA-L1: the user's own company PAC switched to Disabled (GNOME and KDE keep its address)
+// is the user's choice: Cover leaves it, and uninstalling does not switch it on again. Only
+// another local tool's address switched off (Clash Verge Rev's at 127.0.0.1) gets ours.
+func TestLinuxCoverLeavesTheUsersDisabledCompanyPAC(t *testing.T) {
+	corp := "http://wpad.corp.example/proxy.pac"
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'", "org.gnome.system.proxy autoconfig-url": "'" + corp + "'"}}
+	backup := tempBackup(t, "b.json")
+	s := gnome(g.run)
+	s.Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"], g.keys["org.gnome.system.proxy autoconfig-url"] = "'none'", "'"+corp+"'"
+	s.Cover(1081, backup)
+	if g.gnome() != "'none' '"+corp+"'" {
+		t.Fatal("GNOME: the user's Disabled became", g.gnome())
+	}
+	// Repair records it as the user's latest choice.
+	s.Install(1081, backup)
+	s.Uninstall(backup)
+	if g.gnome() != "'none' '"+corp+"'" {
+		t.Error("GNOME: after Repair and uninstall", g.gnome())
+	}
+
+	k := &settings{keys: map[string]string{"kde ProxyType": "0", "org.gnome.system.proxy mode": "'none'"}}
+	ks := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	ks.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	backup = tempBackup(t, "k.json")
+	ks.Install(1081, backup)
+	k.keys["kde ProxyType"], k.keys["kde Proxy Config Script"] = "0", corp
+	ks.Cover(1081, backup)
+	if k.kde() != "0 "+corp {
+		t.Fatal("KDE: the user's Disabled became", k.kde())
+	}
+}
+
+// WC-4 on macOS: a company PAC switched off on a known service stays off; Clash Verge Rev's
+// address switched off gets ours.
+func TestMacCoverLeavesACompanyPACSwitchedOff(t *testing.T) {
+	backup := tempBackup(t, "b.json")
+	os.WriteFile(backup, []byte(`{"services": {"Wi-Fi": {"url": "", "enabled": false}, "Ethernet": {"url": "", "enabled": false}, "Work": {"url": "", "enabled": false}}}`), 0o600)
+	ours := "http://127.0.0.1:1081/proxy.pac?v=7"
+	r := &runner{answers: []answer{
+		{"networksetup -listallnetworkservices", 0, "An asterisk (*) denotes that a network service is disabled.\nWi-Fi\nEthernet\nWork\nNew\n"},
+		{"networksetup -getautoproxyurl Wi-Fi", 0, "URL: http://wpad.corp/proxy.pac\nEnabled: No\n"},
+		{"networksetup -getautoproxyurl Ethernet", 0, "URL: " + ours + "\nEnabled: Yes\n"},
+		{"networksetup -getautoproxyurl Work", 0, "URL: http://localhost:33331/commands/pac\nEnabled: No\n"},
+		{"networksetup -getautoproxyurl New", 0, "URL: http://wpad.corp/proxy.pac\nEnabled: No\n"},
+	}}
+	mac(r).Cover(1081, backup)
+	if r.called("networksetup", "-setautoproxyurl", "Wi-Fi", ours) || r.called("networksetup", "-setautoproxyurl", "New", ours) ||
+		!r.called("networksetup", "-setautoproxyurl", "Work", ours) {
+		t.Fatal(r.calls)
+	}
+}
