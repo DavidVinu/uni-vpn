@@ -654,9 +654,16 @@ jobs:
               turned("settings")
               for row, expect, name in ((EN["language"], "English", "language"), (EN["log"], None, "log"),
                                         (EN["licenses"], "openconnect", "licenses")):
-                  if not tap_text(row, timeout=10, exact=True):
+                  n = scroll_to(row, exact=True)
+                  # A row half under the navigation bar is listed but cannot be tapped: lift it.
+                  if n is not None and parse_bounds(n.get("bounds"))[3] > 1900:
+                      sh("input swipe 540 1600 540 900 400")
+                      time.sleep(1)
+                      n = find(dump(), row, exact=True)
+                  if n is None:
                       problem(f"no {row!r} row in Settings")
                       continue
+                  tap(n)
                   if not gone(settings_marker) or (expect and scroll_to(expect, exact=(name == "licenses")) is None):
                       problem(f"{name} did not open")
                       check(f"en-{name}-not-opened")
