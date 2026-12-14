@@ -2436,6 +2436,25 @@ func TestARuleSetupLeftOffGoesBackOnWhileThePortIsOurs(t *testing.T) {
 	}
 }
 
+// UB-1: a rule Windows did not let on is logged, not reported as on again.
+func TestARefusedRuleIsLogged(t *testing.T) {
+	h := newHarness(t)
+	h.ruleRefused.Store(true)
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return h.reinstated.Load() >= 1 }) {
+		t.Fatal(h.reinstated.Load())
+	}
+	time.Sleep(200 * time.Millisecond)
+	logs := h.logs.String()
+	if strings.Contains(logs, "is on again") || !strings.Contains(logs, "Could not put the rule for the websites on") {
+		t.Fatal(logs)
+	}
+}
+
 // Whatever holds the SOCKS port would get the browser's connections: the rule sends everything
 // directly until the port is uni-vpn's, and the browsers load it again each time.
 func TestRuleIsDirectWhileTheSocksPortIsTaken(t *testing.T) {

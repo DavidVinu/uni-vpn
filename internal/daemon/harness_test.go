@@ -70,6 +70,7 @@ type harness struct {
 	otherListens  atomic.Bool
 	withdrawn     atomic.Int64 // ProxyWithdraw calls
 	reinstated    atomic.Int64 // ProxyInstall calls
+	ruleRefused   atomic.Bool  // ProxyInstall fails, as Windows refusing reg.exe
 	afterWithdraw atomic.Int64 // of them, after a withdraw
 	knocked       atomic.Int64 // Knock calls
 	cisco         atomic.Bool
@@ -197,11 +198,15 @@ func (h *harness) start(edit func(*Options), before ...func(*Daemon)) *Daemon {
 		ProxyUnversioned: func(int) bool { return h.unversioned.Load() },
 		ProxyCover:       func(int) { h.covered.Add(1) },
 		ProxyWithdraw:    func(int) bool { h.withdrawn.Add(1); return true },
-		ProxyInstall: func(_ int, withdrawn bool) {
+		ProxyInstall: func(_ int, withdrawn bool) (string, error) {
 			if withdrawn {
 				h.afterWithdraw.Add(1)
 			}
 			h.reinstated.Add(1)
+			if h.ruleRefused.Load() {
+				return "failed", nil
+			}
+			return "ok", nil
 		},
 		ManualProxy:         func() *pac.Upstream { return nil },
 		OtherAccountListens: func(int) bool { return h.otherListens.Load() },

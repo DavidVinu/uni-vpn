@@ -143,7 +143,7 @@ type Options struct {
 	// (sysproxy.Withdraw); ProxyInstall puts it back (sysproxy.Install), withdrawn when
 	// portHeld or setup switched it off (sysproxy.WithdrawnName).
 	ProxyWithdraw func(httpPort int) bool
-	ProxyInstall  func(httpPort int, withdrawn bool)
+	ProxyInstall  func(httpPort int, withdrawn bool) (string, error)
 	// ManualProxy is the proxy server the user set by hand, which the rule passes everything
 	// else to (sysproxy.ManualProxy); nil for none.
 	ManualProxy func() *pac.Upstream
@@ -376,12 +376,14 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 		}
 	}
 	if opts.ProxyInstall == nil {
-		opts.ProxyInstall = func(port int, _ bool) { sysproxy.Install(port, "") }
+		opts.ProxyInstall = func(port int, _ bool) (string, error) { return sysproxy.Install(port, "") }
 		if platform.Packaged {
-			opts.ProxyInstall = func(port int, withdrawn bool) { sysproxy.InstallOnce(port, "", withdrawn) }
+			opts.ProxyInstall = func(port int, withdrawn bool) (string, error) {
+				return sysproxy.InstallOnce(port, "", withdrawn)
+			}
 		}
 		if platform.IsAndroid || platform.IsIOS {
-			opts.ProxyInstall = func(int, bool) {}
+			opts.ProxyInstall = func(int, bool) (string, error) { return "ok", nil }
 		}
 	}
 	if opts.ManualProxy == nil {
@@ -1456,7 +1458,7 @@ func (d *Daemon) Run() {
 	if platform.Packaged && server != nil && !d.ruleWithdrawn() {
 		// No setup runs in the Windows package: the rule for the websites goes on here (after
 		// a withdraw, reinstateRule puts it back).
-		d.opts.ProxyInstall(httpPort, false)
+		d.installRule(httpPort, false)
 	}
 	if ready := d.opts.ReadyFile; ready != "" {
 		// Left by a core that was killed (the iPhone ends an extension over its memory limit):
@@ -1620,7 +1622,7 @@ func (d *Daemon) bindHTTP() {
 	d.mu.Unlock()
 	if platform.Packaged && !d.ruleWithdrawn() {
 		// Run left it off while the port was busy, and no setup put it on.
-		d.opts.ProxyInstall(server.Port, false)
+		d.installRule(server.Port, false)
 		return
 	}
 	d.reinstateRule(server.Port)
@@ -1734,9 +1736,25 @@ func (d *Daemon) reinstateRule(port int) {
 	if !d.ruleWithdrawn() {
 		return
 	}
-	d.opts.ProxyInstall(port, true)
+	ok := d.installRule(port, true)
 	os.Remove(filepath.Join(d.opts.TokenDir, sysproxy.WithdrawnName))
-	d.logf(slog.LevelInfo, "The status port is this account's again: the rule for the websites is on again")
+	if ok {
+		d.logf(slog.LevelInfo, "The status port is this account's again: the rule for the websites is on again")
+	}
+}
+
+// installRule puts the rule for the websites on (opts.ProxyInstall) and logs when the system
+// refused it, for example Windows in S mode refusing reg.exe to the Store package.
+func (d *Daemon) installRule(port int, withdrawn bool) bool {
+	result, err := d.opts.ProxyInstall(port, withdrawn)
+	if err == nil && result != "failed" {
+		return true
+	}
+	if err == nil {
+		err = errors.New(result)
+	}
+	d.logf(slog.LevelError, "Could not put the rule for the websites on: %s", err)
+	return false
 }
 
 // ruleWithdrawn: portHeld or setup switched the rule off (sysproxy.WithdrawnName).
