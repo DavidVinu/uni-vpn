@@ -5,8 +5,19 @@
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+# The current Uni VPN: in Program Files (also as seen from 32-bit PowerShell) or the Store's package.
+function Test-UniVpnCore {
+    foreach ($dir in @($env:ProgramFiles, ${env:ProgramW6432}, ${env:ProgramFiles(x86)})) {
+        if ($dir -and (Test-Path (Join-Path $dir "uni-vpn\bin\uni-vpn-core.exe"))) { return $true }
+    }
+    try {
+        $found = @(Get-AppxPackage -PackageTypeFilter Main -ErrorAction Stop | Where-Object {
+            $_.InstallLocation -and (Test-Path (Join-Path $_.InstallLocation "bin\uni-vpn-core.exe")) })
+        return $found.Count -gt 0
+    } catch { return $false }
+}
 # The Go core (uni-vpn-setup.exe) lives in the same folder: install.ps1 would mirror over it.
-if (Test-Path (Join-Path $env:ProgramFiles "uni-vpn\bin\uni-vpn-core.exe")) {
+if (Test-UniVpnCore) {
     Write-Host "The current Uni VPN is installed here; this old installer would break it. See https://vpn.davidvinu.de"
 } else {
     # The commit "stable" points to (CI moves it to every green commit on main), main as a fallback.
