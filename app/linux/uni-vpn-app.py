@@ -193,6 +193,10 @@ class App(Gtk.Application):
             if port and port.isdigit():
                 self.base = f"http://127.0.0.1:{int(port)}/"
                 self.port = str(int(port))
+            quit_action = Gio.SimpleAction.new("quit", None)
+            quit_action.connect("activate", lambda *_args: self.quit())
+            self.add_action(quit_action)
+            self.set_accels_for_action("app.quit", ["<Control>q"])
             if AppIndicator:
                 self.start_indicator()
             self.poll()
@@ -381,6 +385,12 @@ class App(Gtk.Application):
             self.view.connect("load-changed", self.on_load_changed)
             self.window.add(self.view)
             self.window.connect("delete-event", self.on_close)
+            # Ctrl+W closes the window as its X does, Ctrl+Q quits like the panel menu's Quit (Cmd+W
+            # and Cmd+Q on the Mac).
+            close = Gio.SimpleAction.new("close", None)
+            close.connect("activate", lambda *_args: self.window and self.window.close())
+            self.window.add_action(close)
+            self.set_accels_for_action("win.close", ["<Control>w"])
         self.instance = read_instance(self.instance)
         if self.instance is not None and self.instance["page"]:
             self.allowed = False
