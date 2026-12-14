@@ -160,3 +160,49 @@ func TestAutoAgainRespectsTheCodeRefusedNote(t *testing.T) {
 		t.Fatal(len(h.pwLines()) - n)
 	}
 }
+
+// R9C-L3: a sign-in after the note, by a version that does not know it (one a rollback went
+// back to), means the secret works again: the note is void, like the password note.
+func TestASignInAfterTheCodeNoteVoidsIt(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "totp_rejected")
+	d := h.start(nil)
+	h.refusedAfterUse(d)
+	d = h.restartLater()
+	h.refusedAfterUse(d)
+	h.d.Stop()
+	<-h.done
+	h.d = nil
+	now := time.Now()
+	note := filepath.Join(h.tokenDir, codeRefusedName)
+	if err := os.Chtimes(note, now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.tokenDir, signedInName), []byte(h.cfg.User+"\n"+h.cfg.Host), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_MODE", "ok")
+	h.wallOffset.Add(60)
+	d = h.start(nil)
+	h.client() // a page load
+	waitState(t, d, Connected)
+}
+
+// R9C-L3: a sign-in with a typed code keeps the note: the stored secret is still the refused one.
+func TestATypedCodeSignInKeepsTheCodeNote(t *testing.T) {
+	h, _, d := enrollHarness(t)
+	note := filepath.Join(h.tokenDir, codeRefusedName)
+	d.noteCodeRefused(string(h.totp), 2)
+	now := time.Now()
+	if err := os.Chtimes(note, now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	d.Enroll("123456", false)
+	waitState(t, d, Connected)
+	d.mu.Lock()
+	n := d.codeRefusedBefore(string(h.totp))
+	d.mu.Unlock()
+	if n != 2 {
+		t.Fatal(n)
+	}
+}

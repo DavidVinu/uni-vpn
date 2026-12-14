@@ -1134,13 +1134,13 @@ func (d *Daemon) refusedBefore() (messages.Message, bool) {
 	user, rest, _ := strings.Cut(string(b), "\n")
 	host, text, _ := strings.Cut(rest, "\n")
 	m := messages.ByText(text)
-	return m, user == d.cfg.User && host == d.cfg.Host && passwordRefused(m) && !d.signedInSince()
+	return m, user == d.cfg.User && host == d.cfg.Host && passwordRefused(m) && !d.signedInSince(credentials.RefusedName)
 }
 
-// signedInSince: a sign-in after the refusal, by a version that does not know the file (one
-// a rollback went back to), means a new password signed in.
-func (d *Daemon) signedInSince() bool {
-	refused, err := os.Stat(filepath.Join(d.opts.TokenDir, credentials.RefusedName))
+// signedInSince: a sign-in after the refusal noted in this file, by a version that does not
+// know the file (one a rollback went back to), means a new password or secret signed in.
+func (d *Daemon) signedInSince(name string) bool {
+	refused, err := os.Stat(filepath.Join(d.opts.TokenDir, name))
 	if err != nil {
 		return false
 	}
@@ -1167,7 +1167,7 @@ func (d *Daemon) codeRefusedBefore(secret string) int {
 		return 0
 	}
 	sum, times, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
-	if n, err := strconv.Atoi(times); err == nil && sum == d.codeFingerprint(secret) {
+	if n, err := strconv.Atoi(times); err == nil && sum == d.codeFingerprint(secret) && !d.signedInSince(codeRefusedName) {
 		return min(max(n, 0), 2)
 	}
 	return 0
@@ -2483,6 +2483,10 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		d.forgetRefusal()
 		if _, once := tunnel.IsOnce(secret); !once {
 			_ = os.Remove(filepath.Join(d.opts.TokenDir, codeRefusedName))
+		} else {
+			// The stored secret is still the refused one: not older than this sign-in.
+			now := time.Now()
+			_ = os.Chtimes(filepath.Join(d.opts.TokenDir, codeRefusedName), now, now)
 		}
 		d.logf(slog.LevelInfo, "Tunnel ready after %.1f s", elapsed(tun.StartedAt(), tun.ReadyAt()))
 		d.set(Connected, messages.Connected)
