@@ -217,6 +217,7 @@ type Daemon struct {
 	totpRetried   bool   // a rejected one-time code was tried again with the next one
 	signedIn      [2]int // secretsGen+1 and accountGen+1 of the last sign-in that went through
 	explicit      bool
+	autoAgain     bool    // the explicit try is the setup screen's ask-again, not a click
 	explicitWall  float64 // wall clock of the last Connect click
 	lockedAgain   bool    // a page load read the keyring again after it was locked
 	triesOver     bool    // a click had its tries: the setup screen does not click again
@@ -1996,6 +1997,7 @@ func (d *Daemon) RequestConnectAgain() {
 		return
 	}
 	d.requestConnectLocked()
+	d.autoAgain = true
 }
 
 func (d *Daemon) requestConnectLocked() {
@@ -2007,7 +2009,7 @@ func (d *Daemon) requestConnectLocked() {
 		// ticker's retry would report the port over its state. port_in_use stays.
 		return
 	}
-	d.explicit, d.explicitWall = true, d.wall()
+	d.explicit, d.explicitWall, d.autoAgain = true, d.wall(), false
 	d.lockedAgain, d.triesOver = false, false
 	d.forgetRefusal() // tried again on purpose
 	d.failures, d.totpRetried = 0, false
@@ -2318,7 +2320,7 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		if _, once := tunnel.IsOnce(secret); secret != "" && !once {
 			codeRefused = d.codeRefusedBefore(secret)
 		}
-		if codeRefused >= 2 && !d.explicit {
+		if codeRefused >= 2 && (!d.explicit || d.autoAgain) {
 			// Refused by the last two cores: only a click or another secret tries it again.
 			d.logf(slog.LevelInfo, "The one-time code was refused before, waiting for a new secret")
 			d.final(AuthFailed, messages.TOTPRejected)

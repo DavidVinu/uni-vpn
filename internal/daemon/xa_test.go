@@ -136,3 +136,27 @@ func TestTriesOverStopsWithoutTheLastWait(t *testing.T) {
 		t.Fatalf("%d waits for %d retries", n, len(h.cfg.Backoff))
 	}
 }
+
+// YF-L2: the setup screen's automatic ask-again ({"auto": true}) is not a click: after two
+// cores in a row had the code refused, it sends nothing either.
+func TestAutoAgainRespectsTheCodeRefusedNote(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "totp_rejected")
+	d := h.start(nil)
+	h.refusedAfterUse(d)
+	d = h.restartLater()
+	h.refusedAfterUse(d)
+	d = h.restartLater()
+	n := len(h.pwLines())
+	d.RequestConnectAgain()
+	waitState(t, d, AuthFailed)
+	time.Sleep(300 * time.Millisecond)
+	if got := len(h.pwLines()); got != n {
+		t.Fatalf("automatic ask-again sent %d more refused sign-ins", got-n)
+	}
+	// A click still gets its one try.
+	d.RequestConnect()
+	if !waitFor(5*time.Second, func() bool { return len(h.pwLines()) == n+1 }) {
+		t.Fatal(len(h.pwLines()) - n)
+	}
+}
