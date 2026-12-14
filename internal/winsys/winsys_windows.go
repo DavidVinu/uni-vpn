@@ -83,11 +83,18 @@ func proxyManual(key registry.Key) (server, override string) {
 
 // ProxySet writes AutoConfigURL ("" removes it) and tells WinINet users to re-read it.
 func ProxySet(url string) error {
-	write := proxyWrite
-	if platform.Packaged {
-		write = proxyWriteOutside
+	err := proxyWrite(url)
+	if err != nil && platform.Packaged {
+		// The manifest turns the package's registry virtualization off, so its own write
+		// reaches the real HKCU; reg.exe is the way out where that fails. S mode and the
+		// "registry editing tools" policy block reg.exe.
+		if rerr := proxyWriteOutside(url); rerr == nil {
+			err = nil
+		} else {
+			err = fmt.Errorf("%v; %v", err, rerr)
+		}
 	}
-	if err := write(url); err != nil {
+	if err != nil {
 		return err
 	}
 	// Tell WinINet users (Edge, Chrome, Firefox with system settings) to re-read the settings.
@@ -111,8 +118,8 @@ func proxyWrite(url string) error {
 	return err
 }
 
-// proxyWriteOutside is proxyWrite for the MSIX package, whose own writes to HKCU land in a
-// private copy no browser reads. reg.exe, Windows' own program, writes the real one.
+// proxyWriteOutside is proxyWrite for the MSIX package if its own writes to HKCU fail.
+// reg.exe, Windows' own program, writes the real HKCU even for a virtualized package.
 func proxyWriteOutside(url string) error {
 	system, err := windows.GetSystemDirectory()
 	if err != nil {

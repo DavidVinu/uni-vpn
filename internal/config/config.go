@@ -455,8 +455,10 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	profile, ok := unis.Get(university.(string))
+	retired := false
 	if !ok {
 		profile, ok = unis.Retired(university.(string))
+		retired = ok
 	}
 	if !ok {
 		return nil, &ConfigError{fmt.Sprintf("unknown university '%s', see uni_vpn/universities.json", university),
@@ -538,6 +540,18 @@ func Load(path string) (*Config, error) {
 	}
 	if len(cfg.Backoff) == 0 {
 		return nil, &ConfigError{"'backoff' must not be empty", lineOfKey(text, "backoff", "timing")}
+	}
+	if retired && ownFile(path) {
+		// Written out once, so every reader of the file (sync's account, Overrides, the
+		// Python core) sees the gateway. If the file cannot be written, it loads like this again.
+		// Only by its owner: a file replaced by root would belong to root.
+		values := []Setting{{"university", unis.OtherID}}
+		for _, key := range []string{"host", "authgroup", "username_suffix"} {
+			if _, set := data[key]; !set && profile.Field(key) != "" {
+				values = append(values, Setting{key, profile.Field(key)})
+			}
+		}
+		_ = SetValues(path, values)
 	}
 	return &cfg, nil
 }

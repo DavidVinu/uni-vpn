@@ -867,6 +867,63 @@ func TestARefusedPasswordStaysRefusedAfterARestart(t *testing.T) {
 	}
 }
 
+// UA-1: openconnect exits 1 after the password was accepted (the gateway ends the session, or
+// a failure no marker knows): the next core still signs in, the password is not filed as refused.
+func TestAFailureAfterTheLoginIsNotKeptAsRefused(t *testing.T) {
+	for _, c := range []struct {
+		mode  string
+		state State
+	}{{"server_terminated", Error}, {"unknown_exit1", AuthFailed}} {
+		t.Run(c.mode, func(t *testing.T) {
+			h := newHarness(t)
+			t.Setenv("FAKE_MODE", c.mode)
+			d := h.start(nil)
+			d.RequestConnect()
+			waitState(t, d, c.state)
+			if _, err := os.Stat(filepath.Join(h.tokenDir, credentials.RefusedName)); err == nil {
+				t.Fatal("filed as a refused password")
+			}
+			n := len(h.pwLines())
+			t.Setenv("FAKE_MODE", "ok")
+			d.Stop()
+			<-h.done
+			h.d = nil
+			d = h.start(nil)
+			readEOF(t, h.client(), 10*time.Second)
+			if !waitFor(5*time.Second, func() bool { return len(h.pwLines()) > n }) {
+				s, m := d.snapshot()
+				t.Fatalf("the next core did not sign in: %s (%s)", s, m.ID)
+			}
+		})
+	}
+}
+
+// UB-2: a refusal older than the last sign-in (an older version signed in with a new password
+// after it) is not kept.
+func TestARefusalOlderThanASignInIsIgnored(t *testing.T) {
+	for _, signedInLater := range []bool{true, false} {
+		h := newHarness(t)
+		refused := filepath.Join(h.tokenDir, credentials.RefusedName)
+		signedIn := filepath.Join(h.tokenDir, signedInName)
+		os.WriteFile(refused, []byte("u\nvpn.example\n"+messages.PasswordRejected.Text), 0o600)
+		os.WriteFile(signedIn, []byte("u\nvpn.example"), 0o600)
+		now := time.Now()
+		older, newer := refused, signedIn
+		if !signedInLater {
+			older, newer = signedIn, refused
+		}
+		os.Chtimes(older, now.Add(-time.Hour), now.Add(-time.Hour))
+		os.Chtimes(newer, now, now)
+		d := h.start(nil)
+		if s, _ := d.snapshot(); (s == AuthFailed) == signedInLater {
+			t.Errorf("signed in later %v: the core starts in %s", signedInLater, s)
+		}
+		d.Stop()
+		<-h.done
+		h.d = nil
+	}
+}
+
 func pidOf(tun Tunnel) int {
 	if t, ok := tun.(*tunnel.Tunnel); ok {
 		return t.Pid()
@@ -2179,6 +2236,8 @@ func TestResumeDropsAConnectWhileOffline(t *testing.T) {
 	if n := len(h.pwLines()); n != 0 {
 		t.Fatalf("a wake signed in %d times for a Connect from before the sleep", n)
 	}
+	// UA-L4: the status does not stay "No internet" on the network that is back.
+	waitState(t, d, Idle)
 }
 
 // TD-1: one Connect click whose attempts keep failing without a verdict (the gateway refuses
@@ -2193,6 +2252,8 @@ func TestAConnectClickEndsAfterTheBackoff(t *testing.T) {
 	if n := len(h.pwLines()); n != len(h.cfg.Backoff)+1 {
 		t.Fatalf("one Connect click led to %d sign-ins, state %s", n, d.StateName())
 	}
+	// UA-L4: the status does not stay "Error" once the tries are over.
+	waitState(t, d, Idle)
 }
 
 // --- Constants shared with the Python core --------------------------------------------
@@ -2408,6 +2469,25 @@ func TestARuleSetupLeftOffGoesBackOnWhileThePortIsOurs(t *testing.T) {
 	}
 	if !waitFor(3*time.Second, func() bool { return h.reinstated.Load() == 1 && !exists(marker) }) {
 		t.Fatal(h.reinstated.Load(), exists(marker))
+	}
+}
+
+// UB-1: a rule Windows did not let on is logged, not reported as on again.
+func TestARefusedRuleIsLogged(t *testing.T) {
+	h := newHarness(t)
+	h.ruleRefused.Store(true)
+	marker := filepath.Join(h.tokenDir, sysproxy.WithdrawnName)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start(nil)
+	if !waitFor(3*time.Second, func() bool { return h.reinstated.Load() >= 1 }) {
+		t.Fatal(h.reinstated.Load())
+	}
+	time.Sleep(200 * time.Millisecond)
+	logs := h.logs.String()
+	if strings.Contains(logs, "is on again") || !strings.Contains(logs, "Could not put the rule for the websites on") {
+		t.Fatal(logs)
 	}
 }
 
