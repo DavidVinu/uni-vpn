@@ -504,7 +504,13 @@ function render() {
   $("v-dom").textContent = plural("settings.domain_count", (S.domains || []).length);
   // Only on change, so a selection in the log survives the next poll.
   const log = (S.log_tail || []).join("\n");
-  if ($("log").textContent !== log) $("log").textContent = log;
+  const box = $("log");
+  if (box.textContent !== log) {
+    // At the end it stays at the end (the newest lines), as it opens (below).
+    const end = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+    box.textContent = log;
+    if (end) box.scrollTop = box.scrollHeight;
+  }
   // A list changed elsewhere (a website added on the phone, synced when Settings opens) replaces
   // the one shown, unless it is being edited: saving the old one would remove it everywhere.
   const domains = (S.domains || []).join("\n");
@@ -1394,6 +1400,8 @@ $("pwform").onsubmit = async (e) => {
   if (r.ok) $("pw").value = "";
   refresh();
 };
+// The log opens at its newest lines.
+$("log").closest("details").ontoggle = (e) => { if (e.target.open) $("log").scrollTop = $("log").scrollHeight; };
 $("auto-update").onchange = async () => {
   const box = $("auto-update"), focused = document.activeElement === box;
   autoUpdateSaving = true;
