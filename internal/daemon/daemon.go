@@ -137,7 +137,8 @@ type Options struct {
 	ProxyRefresh func(httpPort int)
 	// ProxyUnversioned: the system has the rule's plain address (sysproxy.Unversioned).
 	ProxyUnversioned func(httpPort int) bool
-	// ProxyCover gives the rule to network services added since the install (sysproxy.Cover).
+	// ProxyCover gives the rule to network services added since the install (sysproxy.Cover),
+	// withdrawn when portHeld or setup switched it off.
 	ProxyCover func(httpPort int)
 	// ProxyWithdraw switches the rule off while another account holds the status port
 	// (sysproxy.Withdraw); ProxyInstall puts it back (sysproxy.Install), withdrawn when
@@ -366,7 +367,11 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 		}
 	}
 	if opts.ProxyCover == nil {
-		opts.ProxyCover = sysproxy.Cover
+		opts.ProxyCover = func(port int) {
+			sys := sysproxy.Default()
+			sys.Withdrawn = d.ruleWithdrawn()
+			sys.Cover(port, "")
+		}
 		if platform.IsAndroid || platform.IsIOS {
 			opts.ProxyCover = func(int) {}
 		}

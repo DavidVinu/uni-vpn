@@ -101,8 +101,11 @@ type System struct {
 	Guard GuardClient
 	// Withdrawn: our Withdraw switched the rule off, or setup left it off (WithdrawnName).
 	// Install then keeps the backup where the setting is a withdraw's, not the user's choice,
-	// and Uninstall on Windows restores the backup over an empty setting.
+	// Uninstall on Windows restores the backup over an empty setting, and Cover on Windows
+	// leaves an empty setting alone.
 	Withdrawn bool
+	// Listening: something takes connections at addr ("host:port"); nil dials it.
+	Listening func(addr string) bool
 }
 
 // Default acts on this machine.
@@ -522,9 +525,21 @@ func (s *System) Refresh(httpPort int) {
 // Our rule switched off (the uni-vpn of another account waits for the port, Withdraw) is
 // switched on again, while this account's install has its backup. On Linux the session files
 // get our lines while the rule is ours (installed by an earlier version), and our rule comes
-// back where another tool switched the setting off. Errors are ignored.
+// back where another tool switched the setting off. On Windows our rule comes back where
+// AutoConfigURL is empty, except while withdrawn. Errors are ignored.
 // backup "" means BackupPath().
 func (s *System) Cover(httpPort int, backup string) {
+	if s.windows() {
+		// Clash Verge Rev deletes AutoConfigURL at each of its starts, and nothing else would put
+		// ours back. A user who empties it by hand gets ours back too while Uni VPN is installed:
+		// uninstalling is the way out. Withdrawn: another account holds the port, so it stays off.
+		if now, err := s.WinGet(); err == nil && now == "" && !s.Withdrawn {
+			if _, err := os.Stat(backupOr(backup)); err == nil {
+				_, _ = s.Install(httpPort, backup)
+			}
+		}
+		return
+	}
 	if s.linux() {
 		switch s.State(httpPort) {
 		case "ok":

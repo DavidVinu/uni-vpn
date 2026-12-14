@@ -1443,3 +1443,36 @@ func TestLinuxCoverKeepsTheBackup(t *testing.T) {
 		t.Errorf("backup %s, %s", got, g.gnome())
 	}
 }
+
+// WC-3: Clash Verge Rev deletes AutoConfigURL at each of its starts. Cover puts our rule back
+// while installed, not while withdrawn (another account holds the port), and leaves another
+// rule alone.
+func TestWindowsCoverPutsTheRuleBackAfterAnotherToolDeletedIt(t *testing.T) {
+	reg := &registry{}
+	s := windowsSystem(reg)
+	backup := tempBackup(t, "backup.json")
+	s.Install(1081, backup)
+	reg.url = ""
+	s.Withdrawn = true
+	s.Cover(1081, backup)
+	if reg.url != "" {
+		t.Fatal("withdrawn:", reg.url)
+	}
+	s.Withdrawn = false
+	reg.notified = nil
+	s.Cover(1081, backup)
+	if !IsOurs(reg.url, 1081) || len(reg.notified) != 1 {
+		t.Fatal(reg.url, reg.notified)
+	}
+	reg.url = "http://wpad.corp/proxy.pac"
+	s.Cover(1081, backup)
+	if reg.url != "http://wpad.corp/proxy.pac" {
+		t.Fatal("another rule:", reg.url)
+	}
+	// Not installed: nothing.
+	reg.url = ""
+	s.Cover(1081, tempBackup(t, "none.json"))
+	if reg.url != "" {
+		t.Fatal("not installed:", reg.url)
+	}
+}

@@ -717,3 +717,17 @@ func TestABusyGuardKeepsEachAccountsLimit(t *testing.T) {
 		t.Errorf("one account's %d connections shut the other account out", maxConns)
 	}
 }
+
+// WC-4: a company PAC the user switched off stays off: only another local tool's address
+// switched off (at 127.0.0.1) gets ours.
+func TestACompanyPACSwitchedOffStaysOff(t *testing.T) {
+	m := newMac("Wi-Fi", "", "Work", "off:http://proxy.example/pac")
+	m.console, m.listeners[1081] = student, student
+	g := New(m.world(), nil)
+	g.Handle(student, "want 1081")
+	m.now = m.now.Add(Every)
+	g.Look()
+	if m.state("Wi-Fi") != ours || m.state("Work") != "off:http://proxy.example/pac" {
+		t.Fatal(m.services["Wi-Fi"], m.services["Work"])
+	}
+}
