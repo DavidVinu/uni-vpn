@@ -555,3 +555,37 @@ func TestRetiredUniversityLoadsAsOther(t *testing.T) {
 		t.Error("an unknown university loads")
 	}
 }
+
+// UE-1: a config.toml naming a retired university is rewritten once as "other" with the entry's
+// fields, so everything that reads the file (sync's account, overrides) sees the gateway.
+func TestRetiredUniversityIsWrittenAsOther(t *testing.T) {
+	text := strings.NewReplacer("{university}", "tu-dresden", "{user}", "ab12cdef", "{overrides}", "").Replace(Template) +
+		"\n[timing]\nready_timeout = 50\n"
+	path := write(t, text)
+	load(t, path)
+	b, _ := os.ReadFile(path)
+	got := strings.ReplaceAll(string(b), "\r\n", "\n")
+	for _, want := range []string{`university = "other"`, `host = "vpn2.zih.tu-dresden.de"`,
+		`authgroup = "A-Tunnel-TU-Networks"`, `username_suffix = "@tu-dresden.de"`, `user = "ab12cdef"`,
+		"socks_port = 1080        # SOCKS5", "ready_timeout = 50"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	ov, err := Overrides(path)
+	if err != nil || len(ov) != 3 {
+		t.Errorf("Overrides = %v, %v", ov, err)
+	}
+	cfg := load(t, path)
+	if cfg.University != "other" || cfg.Host != "vpn2.zih.tu-dresden.de" || cfg.Authgroup != "A-Tunnel-TU-Networks" ||
+		cfg.UsernameSuffix != "@tu-dresden.de" || cfg.ReadyTimeout != 50 {
+		t.Errorf("cfg = %+v", cfg)
+	}
+	// The file's own values stay; an empty field of the entry is not written.
+	path = write(t, "university = \"fau\"\nuser = \"ab12cdef\"\nhost = \"vpn.example.org\"\n")
+	load(t, path)
+	b, _ = os.ReadFile(path)
+	if got := strings.ReplaceAll(string(b), "\r\n", "\n"); got != "university = \"other\"\nuser = \"ab12cdef\"\nhost = \"vpn.example.org\"\n" {
+		t.Errorf("fau file = %q", got)
+	}
+}
