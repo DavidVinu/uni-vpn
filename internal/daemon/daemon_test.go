@@ -2236,6 +2236,8 @@ func TestResumeDropsAConnectWhileOffline(t *testing.T) {
 	if n := len(h.pwLines()); n != 0 {
 		t.Fatalf("a wake signed in %d times for a Connect from before the sleep", n)
 	}
+	// UA-L4: the status does not stay "No internet" on the network that is back.
+	waitState(t, d, Idle)
 }
 
 // TD-1: one Connect click whose attempts keep failing without a verdict (the gateway refuses
@@ -2250,6 +2252,8 @@ func TestAConnectClickEndsAfterTheBackoff(t *testing.T) {
 	if n := len(h.pwLines()); n != len(h.cfg.Backoff)+1 {
 		t.Fatalf("one Connect click led to %d sign-ins, state %s", n, d.StateName())
 	}
+	// UA-L4: the status does not stay "Error" once the tries are over.
+	waitState(t, d, Idle)
 }
 
 // --- Constants shared with the Python core --------------------------------------------
