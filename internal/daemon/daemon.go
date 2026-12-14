@@ -1088,9 +1088,10 @@ func (d *Daemon) forgetSignIn() {
 	d.forgetRefusal()
 }
 
-// passwordRefused: verdicts on the password itself, which the next core keeps.
+// passwordRefused: the gateway's "Login failed." on the password, which the next core keeps.
+// Not AuthRejected: openconnect's exit code 1 alone gives it, also after the password was accepted.
 func passwordRefused(m messages.Message) bool {
-	return m == messages.PasswordRejected || m == messages.AuthRejected || m == messages.AppendRejected
+	return m == messages.PasswordRejected || m == messages.AppendRejected
 }
 
 func (d *Daemon) forgetRefusal() {
@@ -1106,7 +1107,18 @@ func (d *Daemon) refusedBefore() (messages.Message, bool) {
 	user, rest, _ := strings.Cut(string(b), "\n")
 	host, text, _ := strings.Cut(rest, "\n")
 	m := messages.ByText(text)
-	return m, user == d.cfg.User && host == d.cfg.Host && passwordRefused(m)
+	return m, user == d.cfg.User && host == d.cfg.Host && passwordRefused(m) && !d.signedInSince()
+}
+
+// signedInSince: a sign-in after the refusal, by a version that does not know the file (one
+// a rollback went back to), means a new password signed in.
+func (d *Daemon) signedInSince() bool {
+	refused, err := os.Stat(filepath.Join(d.opts.TokenDir, credentials.RefusedName))
+	if err != nil {
+		return false
+	}
+	signedIn, err := os.Stat(filepath.Join(d.opts.TokenDir, signedInName))
+	return err == nil && signedIn.ModTime().After(refused.ModTime())
 }
 
 // otpStepName keeps the last used code window for the next core in the state folder.

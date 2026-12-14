@@ -228,6 +228,11 @@ func TestGatewayTroubleIsNotASignInFailure(t *testing.T) {
 		{"POST https://vpn.example.edu/", "Connected to HTTPS on vpn.example.edu with ciphersuite (TLS1.3)",
 			"Failed to read from TLS/DTLS socket: Error in the pull function.",
 			"Error reading HTTP response: Input/output error", "Failed to complete authentication"},
+		// openconnect 9.21 after a successful login, then exit code 1.
+		{"Got CONNECT response: HTTP/1.1 200 OK", "Received server disconnect: b0 'Max sessions exceeded'",
+			"Session terminated by server; exiting."},
+		{"Got CONNECT response: HTTP/1.1 200 OK", "Set up tun device failed"},
+		{"Got CONNECT response: HTTP/1.1 200 OK", "Client connection terminated"},
 	} {
 		c := NewClassifier("totp_field")
 		for _, line := range lines {

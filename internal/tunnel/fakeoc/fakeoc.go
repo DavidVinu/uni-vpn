@@ -371,6 +371,18 @@ func openconnect(args []string) int {
 		log("User input required in non-interactive mode")
 		log("Failed to complete authentication")
 		return 1
+	case "server_terminated":
+		// openconnect 9.21 when the gateway accepts the password, then ends the session at
+		// once (cstp.c AC_PKT_DISCONN, main.c exit 1).
+		log("Got CONNECT response: HTTP/1.1 200 OK")
+		log("Received server disconnect: b0 'Max sessions exceeded'")
+		log("Session terminated by server; exiting.")
+		return 1
+	case "unknown_exit1":
+		// After the login, a failure no marker knows (cstp.c "CSTP reconnect failed").
+		log("Got CONNECT response: HTTP/1.1 200 OK")
+		log("CSTP reconnect failed")
+		return 1
 	case "never_ready":
 		ch := make(chan os.Signal, 1)
 		signal.Notify(ch, syscall.SIGTERM)
