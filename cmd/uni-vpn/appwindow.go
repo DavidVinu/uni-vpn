@@ -8,7 +8,8 @@ import (
 
 // appWindows deals with an app window of an earlier version, which cannot restart itself after
 // an update (it does not say "shell=1"):
-//   - while the updated window runs too (it asked for the status lately), the old one is a copy
+//   - while the updated window runs too (it asked for the status lately, or on macOS its process
+//     runs: App Nap can slow its polls), the old one is a copy
 //     the user opened (on macOS the one in /Applications, also through Launchpad, Spotlight or a
 //     uni-vpn:// link): only that copy ends and the updated window shows (desktop.HandOverStaleCopy);
 //   - otherwise it is the menu bar or tray item from before the update: it is switched to the one
@@ -16,8 +17,10 @@ import (
 type appWindows struct {
 	restart  func(port int) bool
 	handOver func() bool
-	log      *slog.Logger
-	now      func() time.Time
+	// updatedRunning reports whether the updated window's process runs (macOS; nil elsewhere).
+	updatedRunning func() bool
+	log            *slog.Logger
+	now            func() time.Time
 	// wait gives the updated window, which asks every 3 s, the time to show up after the
 	// service started.
 	wait time.Duration
@@ -56,6 +59,11 @@ func (a *appWindows) decide(port int) {
 	time.Sleep(a.wait)
 	a.mu.Lock()
 	fresh := !a.current.IsZero() && a.clock().Sub(a.current) < currentWindowFresh
+	a.mu.Unlock()
+	if !fresh && a.updatedRunning != nil {
+		fresh = a.updatedRunning() // a pgrep, without the lock
+	}
+	a.mu.Lock()
 	switchOnce := !fresh && !a.tried
 	if switchOnce {
 		a.tried = true

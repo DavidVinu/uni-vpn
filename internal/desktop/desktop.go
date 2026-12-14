@@ -861,6 +861,19 @@ func (d *Desktop) HandOverStaleCopy() bool {
 	return true
 }
 
+// UpdatedAppRunning reports whether the app the updates installed runs on macOS, asked of the
+// process list: its menu bar item's polls can be slowed (App Nap), so their age alone does not
+// tell an opened old copy from the item before the update. Anchored on its own program, so the
+// core inside the app or a copy elsewhere does not count.
+func (d *Desktop) UpdatedAppRunning() bool {
+	app := d.UpdatedMacApp()
+	if app == "" {
+		return false
+	}
+	program := filepath.Join(app, "Contents", "MacOS", AppName)
+	return d.quiet("pgrep", "-U", strconv.Itoa(d.UID), "-f", "^"+regexp.QuoteMeta(program)+"( |$)")
+}
+
 // UseUpdatedApp points the macOS login item at the app the updates installed, for the next
 // login; the running app window switches over by itself. A login item on an updated app that
 // is gone (the update went back) moves to the app in Launchpad.

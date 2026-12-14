@@ -60,9 +60,13 @@ in); on macOS also when the copy in /Applications sees the updated one. They say
 request (`status.json?menu=...&shell=1`). An app window of an earlier version, which asks
 without it, is switched by the service: once the updates have installed the app, it ends it and
 starts the new one without a window (`desktop.RestartApp`; on Linux in the desktop session of the
-old one, read from /proc). The service does that once per start, so a window the user
-opens later from an old copy (on macOS the one in /Applications) is left alone, and never when
-the user removed the app's login item.
+old one, read from /proc). The service does that once per start, and never when the user removed
+the app's login item. A window the user opens later from an old copy while the updated one runs
+(on macOS the one in /Applications, through Launchpad, Spotlight or a uni-vpn:// link) is handed
+over instead (`desktop.HandOverStaleCopy`): only that copy ends (`pkill -U <uid> -f` on its own
+program) and the updated app shows its window (`open -a`). The updated one counts as running when
+it asked for the status in the last 8 s or, on macOS, when its process runs (`pgrep -U <uid> -f`
+on its program; App Nap can slow its polls); then the service never restarts it.
 
 Next to them, `core-manifest.json`:
 

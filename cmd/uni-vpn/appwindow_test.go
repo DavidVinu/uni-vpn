@@ -98,3 +98,26 @@ func TestACopyThatCannotBeEndedIsNotTriedEveryPoll(t *testing.T) {
 		t.Fatal("hand-overs", o)
 	}
 }
+
+// RA1-2: the updated menu bar item's 3 s timer can be throttled (App Nap) past
+// currentWindowFresh. While its process runs, an old copy is still handed over: RestartApp would
+// end that item too and bring it back without the window the user asked for.
+func TestAnOldCopyIsHandedOverWhileTheUpdatedAppRunsEvenIfItPolledLongAgo(t *testing.T) {
+	h := newWindowsHarness()
+	now := time.Now()
+	h.a.now = func() time.Time { return now }
+	h.a.updatedRunning = func() bool { return true }
+	h.a.polled(1081, true)
+	now = now.Add(currentWindowFresh + time.Second)
+	h.a.polled(1081, false)
+	if r, o := h.settle(); r != 0 || o != 1 {
+		t.Fatal("restarts", r, "hand-overs", o)
+	}
+	// Not running: the old item from before the update, switched once.
+	h.a.updatedRunning = func() bool { return false }
+	now = now.Add(2 * time.Minute)
+	h.a.polled(1081, false)
+	if r, o := h.settle(); r != 1 || o != 1 {
+		t.Fatal("restarts", r, "hand-overs", o)
+	}
+}

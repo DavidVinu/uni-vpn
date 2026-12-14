@@ -777,3 +777,30 @@ func TestHandOverStaleCopyEndsOnlyTheOldCopy(t *testing.T) {
 		t.Fatal("opened without ending a copy", h.commands)
 	}
 }
+
+// RA1-2: whether the updated app runs is asked of the process list, not of its polls (App Nap
+// can slow those): its own program, not the core inside it or a copy elsewhere.
+func TestUpdatedAppRunningAsksTheProcessList(t *testing.T) {
+	h := newHarness(t, "darwin")
+	if h.d.UpdatedAppRunning() || len(h.commands) != 0 {
+		t.Fatal("running without an updated app", h.commands)
+	}
+	touch(t, filepath.Join(h.d.Root, filepath.FromSlash(UpdatedAppFile("darwin"))), "")
+	touch(t, filepath.Join(h.d.Root, ".core-files"), UpdatedAppFile("darwin")+"\n")
+	if !h.d.UpdatedAppRunning() {
+		t.Fatal(h.commands)
+	}
+	program := filepath.Join(h.d.Root, "desktop", AppName+".app", "Contents", "MacOS", AppName)
+	if !h.ran("pgrep", "-U", "501", "-f", "^"+regexp.QuoteMeta(program)+"( |$)") {
+		t.Fatal(h.commands)
+	}
+	h.reply = func([]string) service.Result { return service.Result{Code: 1} } // no such process
+	if h.d.UpdatedAppRunning() {
+		t.Fatal("running without a process")
+	}
+	for _, goos := range []string{"linux", "windows"} {
+		if h := newHarness(t, goos); h.d.UpdatedAppRunning() || len(h.commands) != 0 {
+			t.Fatal(goos, h.commands)
+		}
+	}
+}
