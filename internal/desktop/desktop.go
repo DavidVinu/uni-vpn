@@ -834,6 +834,33 @@ func (d *Desktop) RestartApp(port int) bool {
 	return d.restartLinux(port)
 }
 
+// HandOverStaleCopy ends a copy of the app window from before the updates (on macOS the one
+// in /Applications, which Launchpad, Spotlight and uni-vpn:// links open) while the updated one
+// runs, and opens the updated one's window instead. Only that copy ends: RestartApp would also
+// end the updated menu bar item. False when there is nothing to hand over.
+func (d *Desktop) HandOverStaleCopy() bool {
+	app := d.UpdatedMacApp()
+	if app == "" {
+		return false
+	}
+	ended := false
+	for _, stale := range []string{d.PackagedApp(), filepath.Join(d.Home(), "Applications", AppName+".app")} {
+		if stale == "" || filepath.Clean(stale) == filepath.Clean(app) {
+			continue
+		}
+		program := filepath.Join(stale, "Contents", "MacOS", AppName)
+		if d.quiet("pkill", "-U", strconv.Itoa(d.UID), "-f", "^"+regexp.QuoteMeta(program)+"( |$)") {
+			ended = true
+		}
+	}
+	if !ended {
+		return false
+	}
+	// The running updated app shows its window (applicationShouldHandleReopen).
+	d.quiet("open", "-a", app)
+	return true
+}
+
 // UseUpdatedApp points the macOS login item at the app the updates installed, for the next
 // login; the running app window switches over by itself. A login item on an updated app that
 // is gone (the update went back) moves to the app in Launchpad.

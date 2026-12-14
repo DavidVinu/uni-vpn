@@ -748,3 +748,32 @@ func TestWindowsTakesOTPAuthLinks(t *testing.T) {
 		t.Fatal(h.commands)
 	}
 }
+
+func TestHandOverStaleCopyEndsOnlyTheOldCopy(t *testing.T) {
+	h := newHarness(t, "darwin")
+	if h.d.HandOverStaleCopy() || len(h.commands) != 0 {
+		t.Fatal("handed over without an updated app", h.commands)
+	}
+	touch(t, filepath.Join(h.d.Root, filepath.FromSlash(UpdatedAppFile("darwin"))), "")
+	touch(t, filepath.Join(h.d.Root, ".core-files"), UpdatedAppFile("darwin")+"\n")
+	touch(t, filepath.Join(h.d.PackageDir, "app", "bin", "uni-vpn-core"), "")
+	touch(t, filepath.Join(h.home, "Applications", "Uni VPN.app", "Contents", "MacOS", AppName), "")
+	if !h.d.HandOverStaleCopy() {
+		t.Fatal(h.commands)
+	}
+	stale := filepath.Join(h.home, "Applications", "Uni VPN.app", "Contents", "MacOS", AppName)
+	if !h.ran("pkill", "-U", "501", "-f", "^"+regexp.QuoteMeta(stale)+"( |$)") ||
+		!h.ran("open", "-a", filepath.Join(h.d.Root, "desktop", AppName+".app")) {
+		t.Fatal(h.commands)
+	}
+	for _, c := range h.commands {
+		if c[0] == "launchctl" || (c[0] == "pkill" && c[1] == "-x") {
+			t.Fatal("ended the updated item too", h.commands)
+		}
+	}
+	h.commands = nil
+	h.reply = func([]string) service.Result { return service.Result{Code: 1} } // no such process
+	if h.d.HandOverStaleCopy() || h.ran("open", "-a", filepath.Join(h.d.Root, "desktop", AppName+".app")) {
+		t.Fatal("opened without ending a copy", h.commands)
+	}
+}

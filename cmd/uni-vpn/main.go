@@ -155,7 +155,7 @@ func cmdDaemon(configArg string) int {
 					}
 				}()
 			}
-			windows := &appWindows{restart: app.RestartApp, log: log}
+			windows := &appWindows{restart: app.RestartApp, handOver: app.HandOverStaleCopy, log: log, wait: 4 * time.Second}
 			o.Updater, o.AppPolled = u, windows.polled
 			if apiToken != "" {
 				// On a phone any app can listen on 127.0.0.1 before the core does: the app
