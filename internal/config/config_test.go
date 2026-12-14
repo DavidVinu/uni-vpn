@@ -589,3 +589,18 @@ func TestRetiredUniversityIsWrittenAsOther(t *testing.T) {
 		t.Errorf("fau file = %q", got)
 	}
 }
+
+// GW-2: a university whose gateway is switched off on a date (Texas A&M) keeps loading with its
+// settings on any day, and its file is not rewritten: Duo's longer wait and the name stay.
+func TestRetiringUniversityKeepsItsSettings(t *testing.T) {
+	text := "university = \"tamu\"\nuser = \"ab12cdef\"\n"
+	path := write(t, text)
+	cfg := load(t, path)
+	if cfg.University != "tamu" || cfg.UniversityName != "Texas A&M University" || cfg.MFA != "duo_push" ||
+		cfg.Host != "connect.tamu.edu" {
+		t.Errorf("cfg = %+v", cfg)
+	}
+	if b, _ := os.ReadFile(path); string(b) != text {
+		t.Errorf("rewritten: %q", b)
+	}
+}

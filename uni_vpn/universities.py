@@ -7,6 +7,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass, fields
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .i18n import t
@@ -184,15 +185,48 @@ def registry() -> dict[str, Profile]:
     return load()
 
 
+# Listed universities whose gateway is switched off from a day on (the gateway's own
+# announcement), counted in the gateway's time zone. From that day the setup no longer offers them
+# and a gateway that does not answer says so instead of "No internet"; a config.toml that names one
+# still loads with its settings. The same table as internal/universities/universities.go.
+RETIRING: dict[str, tuple[str, timezone]] = {
+    # Cloudflare One instead of Cisco Secure Client. Central time; the 23rd is in standard time.
+    "tamu": ("2026-12-23", timezone(timedelta(hours=-6))),
+}
+
+
+def clock() -> datetime:
+    """Now, with the machine's zone; tests replace it."""
+    return datetime.now().astimezone()
+
+
+def gone(uid: str, now: datetime) -> bool:
+    """Whether uid is retiring and its day has come where its gateway is."""
+    entry = RETIRING.get(uid)
+    return entry is not None and now.astimezone(entry[1]).date().isoformat() >= entry[0]
+
+
+def gateway_retired(host: str, now: datetime) -> bool:
+    """Whether host is the gateway of a university that switched its VPN off by now."""
+    return any(gone(uid, now) and uid in registry() and registry()[uid].host.lower() == host.lower()
+               for uid in RETIRING)
+
+
 def get(uid: str) -> Profile | None:
-    """The profile for an id from config.toml; OTHER for "other", None if unknown."""
+    """The profile for an id from config.toml; OTHER for "other", None if unknown. A retiring
+    university is still found after its day."""
     if uid == OTHER_ID:
         return OTHER
     return registry().get(uid)
 
 
+def _offered() -> list[Profile]:
+    now = clock()
+    return [p for p in sorted(registry().values(), key=lambda p: p.name.lower()) if not gone(p.id, now)]
+
+
 def public_list() -> list[dict]:
-    return [p.public() for p in sorted(registry().values(), key=lambda p: p.name.lower())]
+    return [p.public() for p in _offered()]
 
 
 def fold(text: str) -> str:
@@ -206,7 +240,6 @@ def search(text: str) -> list[Profile]:
     query = fold(text.strip())
     if not query:
         return []
-    if query in registry():
+    if query in registry() and not gone(query, clock()):
         return [registry()[query]]
-    return [p for p in sorted(registry().values(), key=lambda p: p.name.lower())
-            if any(query in fold(t) for t in (p.id, p.name, p.host, *p.aliases))]
+    return [p for p in _offered() if any(query in fold(t) for t in (p.id, p.name, p.host, *p.aliases))]

@@ -539,6 +539,10 @@ class Daemon:
                 await self._sleep(cfg.retry_interval)
                 continue
             if not await self.probe():
+                if unis.gateway_retired(cfg.host, unis.clock()):
+                    # Its university switched it off: no network will bring it back.
+                    self._final(State.error, M.GATEWAY_RETIRED)
+                    return
                 self._set(State.offline, M.OFFLINE)
                 await self._sleep(cfg.retry_interval)
                 continue

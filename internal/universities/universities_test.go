@@ -404,28 +404,57 @@ func TestRetiredAreNotListed(t *testing.T) {
 	}
 }
 
-// GW-2: Texas A&M switches its Cisco VPN off on 2026-12-23 (the gateway's own banner): from
-// that day it is retired like FAU, and its gateway's failures say so instead of "No internet".
+// GW-2: Texas A&M switches its Cisco VPN off on 2026-12-23 (the gateway's own banner). From
+// that day, in Texas time, the setup no longer offers it and its gateway's failures say so
+// instead of "No internet". A config.toml that names it keeps loading with its settings (Duo,
+// the name): the gateway may stay up a while, and the date alone rewrites nothing.
 func TestTAMURetiresOnItsDate(t *testing.T) {
 	defer func(c func() time.Time) { clock = c }(clock)
-	before := time.Date(2026, 12, 22, 23, 0, 0, 0, time.Local)
-	after := time.Date(2026, 12, 23, 0, 30, 0, 0, time.Local)
+	chicago := time.FixedZone("CST", -6*3600)
+	before := time.Date(2026, 12, 22, 23, 0, 0, 0, chicago)
+	after := time.Date(2026, 12, 23, 0, 30, 0, 0, chicago)
 	listed := func() bool {
 		return slices.ContainsFunc(PublicList(), func(p PublicProfile) bool { return p.ID == "tamu" })
 	}
 	clock = func() time.Time { return before }
-	if _, ok := Get("tamu"); !ok || !listed() || GatewayRetired("connect.tamu.edu", before) {
+	if !listed() || len(Search("Texas A&M")) != 1 || len(Search("tamu")) != 1 || GatewayRetired("connect.tamu.edu", before) {
 		t.Fatal("retired before its date")
 	}
 	clock = func() time.Time { return after }
-	if _, ok := Get("tamu"); ok || listed() || len(Search("Texas A&M")) != 0 {
-		t.Fatal("still listed after its date")
+	if listed() || len(Search("Texas A&M")) != 0 || len(Search("tamu")) != 0 {
+		t.Fatal("still offered after its date")
 	}
-	p, ok := Retired("tamu")
-	if !ok || p.ID != OtherID || p.Host != "connect.tamu.edu" || p.Authgroup != "tunnel_all_traffic" {
-		t.Fatalf("%+v %v", p, ok)
+	for _, now := range []time.Time{before, after} {
+		clock = func() time.Time { return now }
+		p, ok := Get("tamu")
+		if !ok || p.ID != "tamu" || p.MFA != "duo_push" || p.Name != "Texas A&M University" {
+			t.Fatalf("%v: %+v %v", now, p, ok)
+		}
+		if _, ok := Retired("tamu"); ok {
+			t.Fatalf("%v: a date makes tamu \"other\" (config.toml would be rewritten)", now)
+		}
 	}
 	if !GatewayRetired("connect.tamu.edu", after) || !GatewayRetired("Connect.TAMU.edu", after) || GatewayRetired("vpn.fau.de", after) {
 		t.Fatal("GatewayRetired")
+	}
+}
+
+// The date counts in the gateway's time zone, not the machine's: in Germany it is already the
+// 23rd seven hours before Texas.
+func TestRetirementDateIsTheGatewaysDay(t *testing.T) {
+	defer func(c func() time.Time) { clock = c }(clock)
+	berlin := time.FixedZone("CET", 3600)
+	early := time.Date(2026, 12, 23, 3, 0, 0, 0, berlin) // 22nd, 20:00 in Texas
+	late := time.Date(2026, 12, 23, 7, 30, 0, 0, berlin) // 23rd, 00:30 in Texas
+	listed := func() bool {
+		return slices.ContainsFunc(PublicList(), func(p PublicProfile) bool { return p.ID == "tamu" })
+	}
+	clock = func() time.Time { return early }
+	if GatewayRetired("connect.tamu.edu", early) || !listed() {
+		t.Fatal("retired before the day in Texas")
+	}
+	clock = func() time.Time { return late }
+	if !GatewayRetired("connect.tamu.edu", late) || listed() {
+		t.Fatal("not retired on the day in Texas")
 	}
 }

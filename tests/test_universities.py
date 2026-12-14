@@ -1,7 +1,10 @@
 import copy
 import json
+import re
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from uni_vpn import universities as unis
 
@@ -111,6 +114,55 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual([p.id for p in unis.search("Bocholt")], ["w-hs"])
         self.assertEqual(unis.search("   "), [])
 
+
+
+class RetiringTests(unittest.TestCase):
+    """GW-2: Texas A&M switches its Cisco VPN off on 2026-12-23, in Texas time (as the Go core)."""
+
+    CHICAGO = timezone(timedelta(hours=-6))
+
+    def at(self, when):
+        patcher = mock.patch.object(unis, "clock", lambda: when)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def listed(self):
+        return any(e["id"] == "tamu" for e in unis.public_list())
+
+    def test_listed_before_its_day(self):
+        before = datetime(2026, 12, 22, 23, 0, tzinfo=self.CHICAGO)
+        self.at(before)
+        self.assertTrue(self.listed())
+        self.assertEqual([p.id for p in unis.search("tamu")], ["tamu"])
+        self.assertEqual([p.id for p in unis.search("Texas A&M")], ["tamu"])
+        self.assertFalse(unis.gateway_retired("connect.tamu.edu", before))
+
+    def test_not_offered_after_its_day_but_still_loads(self):
+        after = datetime(2026, 12, 23, 0, 30, tzinfo=self.CHICAGO)
+        self.at(after)
+        self.assertFalse(self.listed())
+        self.assertEqual(unis.search("tamu"), [])
+        self.assertEqual(unis.search("Texas A&M"), [])
+        tamu = unis.get("tamu")
+        self.assertEqual((tamu.id, tamu.mfa), ("tamu", "duo_push"))
+        self.assertTrue(unis.gateway_retired("Connect.TAMU.edu", after))
+        self.assertFalse(unis.gateway_retired("vpn.fau.de", after))
+
+    def test_the_day_is_the_gateways(self):
+        berlin = timezone(timedelta(hours=1))
+        self.assertFalse(unis.gateway_retired("connect.tamu.edu", datetime(2026, 12, 23, 3, 0, tzinfo=berlin)))
+        self.assertTrue(unis.gateway_retired("connect.tamu.edu", datetime(2026, 12, 23, 7, 30, tzinfo=berlin)))
+
+    def test_same_table_as_the_go_core(self):
+        source = (Path(__file__).parent.parent / "internal" / "universities" / "universities.go").read_text(encoding="utf-8")
+        table = source[source.index("var retiring = "):]
+        table = table[:table.index("\n}\n")]
+        found = {uid: (day, -int(hours) if sign == "-" else int(hours))
+                 for uid, day, sign, hours in re.findall(
+                     r'"([a-z0-9-]+)": \{"(\d{4}-\d\d-\d\d)", time\.FixedZone\("\w+", (-?)(\d+)\*3600\)\}', table)}
+        self.assertTrue(found)
+        self.assertEqual(found, {uid: (day, int(zone.utcoffset(None).total_seconds() // 3600))
+                                 for uid, (day, zone) in unis.RETIRING.items()})
 
 class ReadmeTests(unittest.TestCase):
     def test_readme_lists_every_university(self):

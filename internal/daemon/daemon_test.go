@@ -1555,6 +1555,21 @@ func TestRetiredGatewayIsNotNoInternet(t *testing.T) {
 	}
 }
 
+// ... but not before the day in Texas: at 21:00 on the 22nd there (04:00 on the 23rd in Germany)
+// a gateway that does not answer is still "No internet".
+func TestRetiringGatewayBeforeItsDayIsNoInternet(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Host = "connect.tamu.edu"
+	h.probeResult.Store(false)
+	h.wallOffset.Store(int64(time.Date(2026, 12, 23, 3, 0, 0, 0, time.UTC).Unix() - time.Now().Unix()))
+	d := h.start(nil)
+	d.RequestConnect()
+	waitState(t, d, Offline)
+	if _, m := d.snapshot(); m != messages.Offline {
+		t.Fatal(m)
+	}
+}
+
 func TestResumeDuringABackOffTriesAgainNow(t *testing.T) {
 	// The gateway failed before the laptop slept: after the resume (another network, maybe) the
 	// next attempt is made now, not at the end of the back-off, which the sleep did not shorten.

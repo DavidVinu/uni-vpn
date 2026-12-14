@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -521,6 +522,27 @@ class FailureTests(DaemonHarness):
         self.assertEqual(self.pw_lines(), [])
         self.probe_result = True
         await wait_state(d, dm.State.connected)
+
+    async def test_retired_gateway_is_not_no_internet(self):
+        # GW-2: Texas A&M's gateway, switched off from 2026-12-23 in Texas time.
+        self.cfg.host = "connect.tamu.edu"
+        self.probe_result = False
+        texas = timezone(timedelta(hours=-6))
+        with mock.patch.object(dm.unis, "clock", lambda: datetime(2026, 12, 24, 12, 0, tzinfo=texas)):
+            d = await self.start_daemon()
+            await d.request_connect()
+            await wait_state(d, dm.State.error)
+        self.assertIs(d.message, messages.GATEWAY_RETIRED)
+
+    async def test_retiring_gateway_before_its_day_is_no_internet(self):
+        self.cfg.host = "connect.tamu.edu"
+        self.probe_result = False
+        texas = timezone(timedelta(hours=-6))
+        with mock.patch.object(dm.unis, "clock", lambda: datetime(2026, 12, 22, 21, 0, tzinfo=texas)):
+            d = await self.start_daemon()
+            await d.request_connect()
+            await wait_state(d, dm.State.offline)
+        self.assertIs(d.message, messages.OFFLINE)
 
     async def test_missing_openconnect_binary(self):
         self.cfg.openconnect = "/nonexistent/openconnect"
