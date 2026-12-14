@@ -249,8 +249,11 @@ func (s *System) kdeTools(desktopOnly bool) (read, write string, ok bool) {
 	return "", "", false
 }
 
-func (s *System) kdeGet() *KDE {
-	read, _, ok := s.kdeTools(true)
+func (s *System) kdeGet() *KDE { return s.kdeRead(true) }
+
+// kdeRead is kioslaverc's setting, outside a KDE desktop too unless desktopOnly.
+func (s *System) kdeRead(desktopOnly bool) *KDE {
+	read, _, ok := s.kdeTools(desktopOnly)
 	if !ok {
 		return nil
 	}
@@ -377,8 +380,12 @@ func (s *System) Apply(url string) error {
 func (s *System) Restore(saved *Snapshot) error {
 	if s.windows() {
 		url := ""
-		if saved.Windows != nil {
-			url = saved.Windows.URL
+		if w := saved.withoutOurs(defaultHTTPPort).Windows; w != nil {
+			url = w.URL
+		}
+		// Another rule the user chose since stays.
+		if now, err := s.WinGet(); err == nil && now != "" && !LooksOurs(now) {
+			return nil
 		}
 		return s.WinSet(url)
 	}
@@ -424,16 +431,25 @@ func (s *System) Restore(saved *Snapshot) error {
 		}
 		return s.macSet(cmds)
 	}
+	// Only while the setting is still our rule (or cannot be read): one the user chose since
+	// stays. Our address left in it switched off becomes the backup's.
+	saved = saved.withoutOurs(defaultHTTPPort)
 	if g := saved.GNOME; g != nil {
 		mode := g.Mode
 		if mode == "" {
 			mode = "none"
 		}
-		if err := s.set("gsettings", "set", Schema, "mode", mode); err != nil {
-			return err
+		now, ok := s.gsettingsGet("mode")
+		url, _ := s.gsettingsGet("autoconfig-url")
+		if !ok || (now == "auto" && LooksOurs(url)) {
+			if err := s.set("gsettings", "set", Schema, "mode", mode); err != nil {
+				return err
+			}
 		}
-		if err := s.set("gsettings", "set", Schema, "autoconfig-url", g.URL); err != nil {
-			return err
+		if !ok || LooksOurs(url) {
+			if err := s.set("gsettings", "set", Schema, "autoconfig-url", g.URL); err != nil {
+				return err
+			}
 		}
 	}
 	if k := saved.KDE; k != nil {
@@ -441,7 +457,13 @@ func (s *System) Restore(saved *Snapshot) error {
 		if typ == "" {
 			typ = "0"
 		}
-		return s.kdeSet(typ, k.URL, false)
+		now := s.kdeRead(false)
+		switch {
+		case now == nil || (now.Type == KDEPAC && LooksOurs(now.URL)):
+			return s.kdeSet(typ, k.URL, false)
+		case LooksOurs(now.URL):
+			return s.kdeSet(now.Type, k.URL, false)
+		}
 	}
 	return nil
 }
@@ -607,15 +629,55 @@ func backUpNew(backup string, now *Snapshot, httpPort int, keep func(Service) bo
 	return added
 }
 
-// withoutOurs: snap for the first backup, a macOS service with one of our rules as unset. A
-// Mac's rule is the computer's, so it can be another account's, or ours already (the core just
-// started said "want" and the guard switched it on); put back once the guard is gone (the app
-// went to the Trash), it would stay on with nobody to switch it off.
-func (snap *Snapshot) withoutOurs(httpPort int) *Snapshot {
-	if snap.Mac == nil {
-		return snap
+// backUpLatest writes the GNOME and KDE settings in now that are not our rule over the backup's:
+// they are the user's latest choice (a manual proxy set since the install, which replaced
+// ours). Errors are ignored.
+func backUpLatest(backup string, now *Snapshot, httpPort int) {
+	saved := loadBackup(backup)
+	if saved == nil {
+		return
 	}
+	latest, changed := now.withoutOurs(httpPort), false
+	if g := now.GNOME; g != nil && !(g.Mode == "auto" && (IsOurs(g.URL, httpPort) || LooksOurs(g.URL))) &&
+		(saved.GNOME == nil || *saved.GNOME != *latest.GNOME) {
+		saved.GNOME, changed = latest.GNOME, true
+	}
+	if k := now.KDE; k != nil && !(k.Type == KDEPAC && (IsOurs(k.URL, httpPort) || LooksOurs(k.URL))) &&
+		(saved.KDE == nil || *saved.KDE != *latest.KDE) {
+		saved.KDE, changed = latest.KDE, true
+	}
+	if changed {
+		data, _ := saved.MarshalJSON()
+		_ = os.WriteFile(backup, data, 0o666)
+	}
+}
+
+// withoutOurs: snap for a backup, one of our rules as unset. A Mac's rule is the computer's, so
+// it can be another account's, or ours already (the core just started said "want" and the guard
+// switched it on); put back once the guard is gone (the app went to the Trash), it would stay on
+// with nobody to switch it off. Elsewhere one is left from an earlier install (the Store
+// package's on Windows): put back, it would point at a port nobody serves.
+func (snap *Snapshot) withoutOurs(httpPort int) *Snapshot {
+	ours := func(url string) bool { return IsOurs(url, httpPort) || LooksOurs(url) }
 	c := *snap
+	if g := snap.GNOME; g != nil && ours(g.URL) {
+		c.GNOME = &GNOME{Mode: g.Mode}
+		if g.Mode == "auto" {
+			c.GNOME.Mode = "none"
+		}
+	}
+	if k := snap.KDE; k != nil && ours(k.URL) {
+		c.KDE = &KDE{Type: k.Type}
+		if k.Type == KDEPAC {
+			c.KDE.Type = "0"
+		}
+	}
+	if w := snap.Windows; w != nil && ours(w.URL) {
+		c.Windows = &Windows{Manual: w.Manual}
+	}
+	if snap.Mac == nil {
+		return &c
+	}
 	c.Mac = &Mac{Services: make([]Service, 0, len(snap.Mac.Services))}
 	for _, svc := range snap.Mac.Services {
 		if IsOurs(svc.URL, httpPort) || LooksOurs(svc.URL) {
@@ -714,7 +776,8 @@ func (snap *Snapshot) manualOn() bool {
 		(snap.KDE != nil && snap.KDE.Type == "1")
 }
 
-// Install backs up the current setting (unless a backup exists) and points the system at our
+// Install backs up the current setting (unless a backup exists; on Linux a setting that is not
+// our rule replaces the backup's, the user's latest choice) and points the system at our
 // PAC, on Linux also in the session files. Returns "ok", "replaced" (a foreign setting was
 // replaced), "manual" (a proxy server set by hand carries everything else), "unavailable" or
 // "failed"; the error is for a backup that could not be written.
@@ -741,6 +804,9 @@ func (s *System) Install(httpPort int, backup string) (string, error) {
 	} else {
 		// Repair, or the installer again: macOS services added since are backed up too.
 		backUpNew(backup, before, httpPort, func(Service) bool { return true })
+		if s.linux() {
+			backUpLatest(backup, before, httpPort)
+		}
 	}
 	if s.guarded() && before.Mac != nil {
 		if result, ok := s.installGuarded(httpPort, before); ok {
@@ -821,7 +887,7 @@ const WithdrawnName = "rule-withdrawn"
 // and the browsers would take their rule from it. Install puts the rule back. Reports whether
 // it switched anything off. On Linux and Windows the setting is this account's. On macOS it is
 // the computer's: the address stays there, switched off, and the uni-vpn that holds the port
-// switches it on again (Cover). A manual mode our rule replaced on Linux comes back meanwhile.
+// switches it on again (Cover). On Linux the setting our rule replaced comes back meanwhile.
 // Errors are ignored.
 func (s *System) Withdraw(httpPort int) bool { return s.withdraw(httpPort, "") }
 
@@ -848,20 +914,31 @@ func (s *System) withdraw(httpPort int, backup string) bool {
 		}
 		return off
 	}
-	saved := loadBackup(backupOr(backup))
+	saved := &Snapshot{}
+	if b := loadBackup(backupOr(backup)); b != nil {
+		saved = b.withoutOurs(httpPort)
+	}
 	if g := now.GNOME; g != nil && g.Mode == "auto" && IsOurs(g.URL, httpPort) {
-		mode := "none"
-		if saved != nil && saved.GNOME != nil && saved.GNOME.Mode == "manual" {
-			mode = "manual"
+		if saved.GNOME != nil && saved.GNOME.Mode == "auto" {
+			// Another PAC our rule replaced (a company's), or automatic detection.
+			off = s.set("gsettings", "set", Schema, "autoconfig-url", saved.GNOME.URL) == nil
+		} else {
+			mode := "none"
+			if saved.GNOME != nil && saved.GNOME.Mode == "manual" {
+				mode = "manual"
+			}
+			off = s.set("gsettings", "set", Schema, "mode", mode) == nil
 		}
-		off = s.set("gsettings", "set", Schema, "mode", mode) == nil
 	}
 	if k := now.KDE; k != nil && k.Type == KDEPAC && IsOurs(k.URL, httpPort) {
-		typ := "0"
-		if saved != nil && saved.KDE != nil && (saved.KDE.Type == "1" || saved.KDE.Type == KDEEnv) {
+		typ, url := "0", k.URL
+		if saved.KDE != nil && saved.KDE.Type != "" {
 			typ = saved.KDE.Type
+			if typ == KDEPAC {
+				url = saved.KDE.URL
+			}
 		}
-		if s.kdeSet(typ, k.URL, true) == nil {
+		if s.kdeSet(typ, url, true) == nil {
 			off = true
 		}
 	}
@@ -884,7 +961,8 @@ func mkdirLast(dir string, mode os.FileMode) error {
 	return nil
 }
 
-// Uninstall restores the backup and takes our lines out of the session files. Returns
+// Uninstall restores the backup (on Linux and Windows only where the setting is still our rule:
+// one the user chose since stays) and takes our lines out of the session files. Returns
 // "restored", "unset" (no backup, so uni-vpn did not set it) or "failed" (the backup is kept);
 // the error is for a backup that could not be removed.
 func (s *System) Uninstall(backup string) (string, error) {

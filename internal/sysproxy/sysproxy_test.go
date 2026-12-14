@@ -128,7 +128,7 @@ func TestLinuxApplySetsAutoModeAndURL(t *testing.T) {
 }
 
 func TestLinuxRestorePutsPreviousValuesBack(t *testing.T) {
-	r := &runner{}
+	r := &runner{answers: gsettings("auto", "http://127.0.0.1:1081/proxy.pac?v=1")}
 	if err := gnome(r.run).Restore(&Snapshot{GNOME: &GNOME{Mode: "none"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,8 @@ func TestLinuxFailedGsettingsSetIsReported(t *testing.T) {
 	if got, err := s.Install(1081, backup); got != "failed" || err != nil {
 		t.Fatal(got, err)
 	}
-	if got, err := s.Uninstall(backup); got != "failed" || err != nil {
+	r = &runner{answers: append(gsettings("auto", "http://127.0.0.1:1081/proxy.pac?v=1"), answer{"gsettings set", 1, ""})}
+	if got, err := gnome(r.run).Uninstall(backup); got != "failed" || err != nil {
 		t.Fatal(got, err)
 	}
 	if !exists(backup) {
@@ -218,7 +219,7 @@ func TestLinuxKDEBackupIsRestoredOutsideTheKDESession(t *testing.T) {
 	// Uninstall over SSH: XDG_CURRENT_DESKTOP is not KDE, kwriteconfig must still run.
 	backup := tempBackup(t, "proxy-backup.json")
 	os.WriteFile(backup, []byte(`{"kde": {"type": "0", "url": ""}}`), 0o600)
-	r := &runner{}
+	r := &runner{answers: kdeOurs()}
 	s := system("linux", r.run, map[string]string{"XDG_CURRENT_DESKTOP": ""})
 	s.FindBinary = func(name string) string { return "/usr/bin/" + name }
 	if got, err := s.Uninstall(backup); got != "restored" || err != nil {
@@ -257,7 +258,7 @@ func TestLinuxInstallBacksUpThenAppliesAndUninstallRestores(t *testing.T) {
 	if !r.called("gsettings", "set", "org.gnome.system.proxy", "mode", "auto") {
 		t.Fatal(r.calls)
 	}
-	r2 := &runner{}
+	r2 := &runner{answers: gsettings("auto", "http://127.0.0.1:1081/proxy.pac?v=1")}
 	if got, err := gnome(r2.run).Uninstall(backup); got != "restored" || err != nil {
 		t.Fatal(got, err)
 	}
@@ -591,6 +592,15 @@ func kdeAnswers() []answer {
 	}
 }
 
+// kdeOurs: kioslaverc has our rule.
+func kdeOurs() []answer {
+	return []answer{
+		{"gsettings get", 1, ""},
+		{"/usr/bin/kreadconfig6 --file kioslaverc --group Proxy Settings --key ProxyType", 0, "2\n"},
+		{"/usr/bin/kreadconfig6 --file kioslaverc --group Proxy Settings --key Proxy Config Script", 0, "http://127.0.0.1:1081/proxy.pac?v=1\n"},
+	}
+}
+
 func kde(r *runner) *System {
 	s := system("linux", r.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
 	s.FindBinary = func(name string) string { return "/usr/bin/" + name }
@@ -613,7 +623,7 @@ func TestKDEInstallWritesKioslavercAndUninstallRestores(t *testing.T) {
 		!r.called(append(write[:len(write):len(write)], "Proxy Config Script", "http://127.0.0.1:1081/proxy.pac?v=100")...) {
 		t.Fatal(r.calls)
 	}
-	r2 := &runner{answers: kdeAnswers()}
+	r2 := &runner{answers: kdeOurs()}
 	if got, _ := kde(r2).Uninstall(backup); got != "restored" {
 		t.Fatal(got)
 	}
@@ -851,7 +861,7 @@ func TestBackupThatIsNotAnObjectCountsAsUnset(t *testing.T) {
 func TestBackupWithKDENullRestoresTheRest(t *testing.T) {
 	backup := tempBackup(t, "proxy-backup.json")
 	os.WriteFile(backup, []byte(`{"mode": "none", "url": "", "kde": null}`), 0o600)
-	r := &runner{}
+	r := &runner{answers: gsettings("auto", "http://127.0.0.1:1081/proxy.pac?v=1")}
 	s := gnome(r.run)
 	s.FindBinary = func(name string) string { return "/usr/bin/" + name }
 	if got, err := s.Uninstall(backup); got != "restored" || err != nil {
@@ -1119,5 +1129,165 @@ func TestWindowsInstallOnceReplacesAForeignSettingTheFirstTime(t *testing.T) {
 	backup := tempBackup(t, "backup.json")
 	if got, _ := s.InstallOnce(1081, backup, false); got != "replaced" || !IsOurs(reg.url, 1081) {
 		t.Fatal(got, reg.url)
+	}
+}
+
+// settings keeps gsettings' keys and kioslaverc's as the tools would.
+type settings struct{ keys map[string]string }
+
+func (g *settings) run(args []string, _ time.Duration) (Result, error) {
+	switch {
+	case len(args) >= 4 && args[0] == "gsettings":
+		key := args[2] + " " + args[3]
+		if args[1] == "set" {
+			g.keys[key] = "'" + args[4] + "'"
+			return Result{}, nil
+		}
+		if v, ok := g.keys[key]; ok {
+			return Result{Stdout: v + "\n"}, nil
+		}
+		return Result{Stdout: "''\n"}, nil
+	case len(args) >= 7 && strings.Contains(args[0], "kreadconfig"):
+		return Result{Stdout: g.keys["kde "+args[6]] + "\n"}, nil
+	case len(args) >= 8 && strings.Contains(args[0], "kwriteconfig"):
+		g.keys["kde "+args[6]] = args[7]
+	}
+	return Result{}, nil
+}
+
+func (g *settings) gnome() string {
+	return g.keys["org.gnome.system.proxy mode"] + " " + g.keys["org.gnome.system.proxy autoconfig-url"]
+}
+
+func (g *settings) kde() string {
+	return g.keys["kde ProxyType"] + " " + g.keys["kde Proxy Config Script"]
+}
+
+// UD-1: installed while there was no proxy; later the user chose one of their own (a manual
+// server, the company's PAC, none at all), which replaced our rule. Uninstalling keeps it.
+func TestLinuxUninstallKeepsALaterChoice(t *testing.T) {
+	for _, later := range []map[string]string{
+		{"org.gnome.system.proxy mode": "'manual'"},
+		{"org.gnome.system.proxy mode": "'auto'", "org.gnome.system.proxy autoconfig-url": "'http://wpad.corp/proxy.pac'"},
+	} {
+		g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'none'"}}
+		backup := tempBackup(t, "b.json")
+		if r, _ := gnome(g.run).Install(1081, backup); r != "ok" {
+			t.Fatal(r)
+		}
+		for k, v := range later {
+			g.keys[k] = v
+		}
+		mode, url := g.keys["org.gnome.system.proxy mode"], later["org.gnome.system.proxy autoconfig-url"]
+		if url == "" {
+			url = "''" // our address switched off is not kept
+		}
+		if r, _ := gnome(g.run).Uninstall(backup); r != "restored" || g.gnome() != mode+" "+url || exists(backup) {
+			t.Fatal(r, g.gnome(), exists(backup))
+		}
+	}
+	// KDE: another PAC chosen since stays.
+	g := &settings{keys: map[string]string{"kde ProxyType": "0", "org.gnome.system.proxy mode": "'none'"}}
+	s := system("linux", g.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	s.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	backup := tempBackup(t, "b.json")
+	if r, _ := s.Install(1081, backup); r != "ok" || !strings.HasPrefix(g.kde(), "2 http://127.0.0.1:1081/") {
+		t.Fatal(r, g.kde())
+	}
+	g.keys["kde ProxyType"], g.keys["kde Proxy Config Script"] = "2", "http://wpad.corp/proxy.pac"
+	if r, _ := s.Uninstall(backup); r != "restored" || g.kde() != "2 http://wpad.corp/proxy.pac" {
+		t.Fatal(r, g.kde())
+	}
+}
+
+// Still our rule at the uninstall: the backup comes back. Our address left in the setting
+// switched off (a withdraw by an older version) is replaced by the backup's.
+func TestLinuxUninstallPutsBackWhileTheRuleIsOurs(t *testing.T) {
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'", "org.gnome.system.proxy autoconfig-url": "'http://wpad.corp/proxy.pac'"}}
+	backup := tempBackup(t, "b.json")
+	gnome(g.run).Install(1081, backup)
+	if r, _ := gnome(g.run).Uninstall(backup); r != "restored" || g.gnome() != "'auto' 'http://wpad.corp/proxy.pac'" {
+		t.Fatal(r, g.gnome())
+	}
+	gnome(g.run).Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	if r, _ := gnome(g.run).Uninstall(backup); r != "restored" || g.gnome() != "'none' 'http://wpad.corp/proxy.pac'" {
+		t.Fatal(r, g.gnome())
+	}
+}
+
+// UD-2: a manual proxy set after the install, then the rule installed again (Repair, setup
+// again): the backup is the user's latest choice, so the rule passes everything else to it,
+// and uninstalling keeps it.
+func TestLinuxInstallAgainBacksUpALaterChoice(t *testing.T) {
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'none'"}}
+	backup := tempBackup(t, "b.json")
+	gnome(g.run).Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'manual'"
+	g.keys["org.gnome.system.proxy.http host"] = "'127.0.0.1'"
+	g.keys["org.gnome.system.proxy.http port"] = "7890"
+	if r, _ := gnome(g.run).Install(1081, backup); r != "manual" || gnome(g.run).Manual(backup) == nil {
+		t.Fatal(r, readBackup(t, backup))
+	}
+	// Our address stays out of the backup; our rule again changes nothing.
+	if got := readBackup(t, backup); got != `{"mode": "manual", "url": ""}` {
+		t.Fatal(got)
+	}
+	gnome(g.run).Install(1081, backup)
+	if got := readBackup(t, backup); got != `{"mode": "manual", "url": ""}` {
+		t.Fatal(got)
+	}
+	if r, _ := gnome(g.run).Uninstall(backup); r != "restored" || g.keys["org.gnome.system.proxy mode"] != "'manual'" {
+		t.Fatal(r, g.gnome())
+	}
+}
+
+// UD-L2: while another account holds the port, the setting our rule replaced comes back as it
+// was: another PAC, KDE's automatic detection. Installing again puts ours on, and the
+// backup still has it.
+func TestLinuxWithdrawPutsBackWhatTheRuleReplaced(t *testing.T) {
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'", "org.gnome.system.proxy autoconfig-url": "'http://wpad.corp/proxy.pac'"}}
+	backup := tempBackup(t, "b.json")
+	gnome(g.run).Install(1081, backup)
+	if !gnome(g.run).withdraw(1081, backup) || g.gnome() != "'auto' 'http://wpad.corp/proxy.pac'" {
+		t.Fatal(g.gnome())
+	}
+	gnome(g.run).Install(1081, backup)
+	if gnome(g.run).State(1081) != "ok" || readBackup(t, backup) != `{"mode": "auto", "url": "http://wpad.corp/proxy.pac"}` {
+		t.Fatal(g.gnome(), readBackup(t, backup))
+	}
+	k := &settings{keys: map[string]string{"kde ProxyType": "3", "org.gnome.system.proxy mode": "'none'"}}
+	s := system("linux", k.run, map[string]string{"XDG_CURRENT_DESKTOP": "KDE"})
+	s.FindBinary = func(name string) string { return "/usr/bin/" + name }
+	backup = tempBackup(t, "k.json")
+	s.Install(1081, backup)
+	if !s.withdraw(1081, backup) || k.keys["kde ProxyType"] != "3" {
+		t.Fatal(k.kde())
+	}
+}
+
+// UB-3 and UD-1 on Windows: a rule of ours already on at the first install is not backed up
+// as the user's, and another rule the user chose since stays at the uninstall.
+func TestWindowsBackupAndUninstallLeaveOurRuleOutAndALaterOneIn(t *testing.T) {
+	reg := &registry{url: PacURLVersion(1081, 1765000000)}
+	s := windowsSystem(reg)
+	backup := tempBackup(t, "backup.json")
+	s.Install(1081, backup)
+	if got := readBackup(t, backup); got != `{"windows": {"url": ""}}` {
+		t.Fatal(got)
+	}
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "" {
+		t.Fatal(r, reg.url)
+	}
+	os.WriteFile(backup, []byte(`{"windows": {"url": "http://old/wpad.dat"}}`), 0o600)
+	reg.url = "http://wpad.corp/proxy.pac"
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://wpad.corp/proxy.pac" || exists(backup) {
+		t.Fatal(r, reg.url)
+	}
+	// Withdrawn (another account held the port): the backup comes back.
+	os.WriteFile(backup, []byte(`{"windows": {"url": "http://old/wpad.dat"}}`), 0o600)
+	reg.url = ""
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://old/wpad.dat" {
+		t.Fatal(r, reg.url)
 	}
 }
