@@ -1508,6 +1508,21 @@ func TestOfflineResumeLooksForTheNetworkAgain(t *testing.T) {
 	waitState(t, d, Connected, 3*time.Second)
 }
 
+// GW-2: a gateway its university switched off (Texas A&M from 2026-12-23) says so, not
+// "No internet" for ever.
+func TestRetiredGatewayIsNotNoInternet(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Host = "connect.tamu.edu"
+	h.probeResult.Store(false)
+	h.wallOffset.Store(int64(time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC).Unix() - time.Now().Unix()))
+	d := h.start(nil)
+	d.RequestConnect()
+	waitState(t, d, Error)
+	if _, m := d.snapshot(); m != messages.GatewayRetired {
+		t.Fatal(m)
+	}
+}
+
 func TestResumeDuringABackOffTriesAgainNow(t *testing.T) {
 	// The gateway failed before the laptop slept: after the resume (another network, maybe) the
 	// next attempt is made now, not at the end of the back-off, which the sleep did not shorten.

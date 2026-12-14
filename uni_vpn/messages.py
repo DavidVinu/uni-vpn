@@ -80,6 +80,7 @@ CONNECT_FAILED = _m("connect_failed")
 CONNECTION_LOST = _m("connection_lost")
 SERVER_UNTRUSTED = _m("server_untrusted")
 PORT_IN_USE = _m("port_in_use")
+GATEWAY_RETIRED = _m("gateway_retired")
 
 # --- Broken installation ------------------------------------------------------------
 PROGRAM_MISSING = _m("program_missing", "repair")

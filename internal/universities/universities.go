@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/DavidVinu/uni-vpn/internal/i18n"
@@ -450,6 +451,33 @@ var retired = map[string]Profile{
 	"tu-dresden": retiredProfile("TU Dresden", "vpn2.zih.tu-dresden.de", "A-Tunnel-TU-Networks", "@tu-dresden.de"),
 }
 
+// retiring are listed universities whose gateway is switched off from a day on (the gateway's
+// own announcement). From that day they are retired like the ones above.
+var retiring = map[string]string{
+	"tamu": "2026-12-23", // Cloudflare One instead of Cisco Secure Client
+}
+
+// clock is time.Now; tests move it.
+var clock = time.Now
+
+// gone reports whether uid is retiring and its day has come.
+func gone(uid string, now time.Time) bool {
+	day, ok := retiring[uid]
+	return ok && now.Format(time.DateOnly) >= day
+}
+
+// GatewayRetired reports whether host is the gateway of a university that switched its VPN off
+// by now: a failure to reach it is no "No internet".
+func GatewayRetired(host string, now time.Time) bool {
+	Registry()
+	for uid := range retiring {
+		if gone(uid, now) && strings.EqualFold(registry[byID[uid]].Host, host) {
+			return true
+		}
+	}
+	return false
+}
+
 func retiredProfile(name, host, authgroup, suffix string) Profile {
 	p := newProfile(OtherID, name)
 	p.Host, p.Authgroup, p.UsernameSuffix = host, authgroup, suffix
@@ -458,8 +486,15 @@ func retiredProfile(name, host, authgroup, suffix string) Profile {
 
 // Retired returns the "other" profile for a university taken off the list.
 func Retired(uid string) (Profile, bool) {
-	p, ok := retired[uid]
-	return p, ok
+	if p, ok := retired[uid]; ok {
+		return p, true
+	}
+	if !gone(uid, clock()) {
+		return Profile{}, false
+	}
+	Registry()
+	p := registry[byID[uid]]
+	return retiredProfile(p.Name, p.Host, p.Authgroup, p.UsernameSuffix), true
 }
 
 // Get returns the profile for an id from config.toml; Other for "other", false if unknown.
@@ -469,14 +504,15 @@ func Get(uid string) (Profile, bool) {
 	}
 	Registry()
 	i, ok := byID[uid]
-	if !ok {
+	if !ok || gone(uid, clock()) {
 		return Profile{}, false
 	}
 	return registry[i], true
 }
 
 func sortedByName() []Profile {
-	out := slices.Clone(Registry())
+	now := clock()
+	out := slices.DeleteFunc(slices.Clone(Registry()), func(p Profile) bool { return gone(p.ID, now) })
 	sort.SliceStable(out, func(i, j int) bool { return lower(out[i].Name) < lower(out[j].Name) })
 	return out
 }
@@ -497,7 +533,7 @@ func Search(text string) []Profile {
 		return nil
 	}
 	Registry()
-	if i, ok := byID[query]; ok {
+	if i, ok := byID[query]; ok && !gone(query, clock()) {
 		return []Profile{registry[i]}
 	}
 	var out []Profile

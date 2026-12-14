@@ -94,6 +94,8 @@ var (
 	ConnectionLost  = m("connection_lost")
 	ServerUntrusted = m("server_untrusted")
 	PortInUse       = m("port_in_use")
+	// The university switched its VPN gateway off (universities.GatewayRetired).
+	GatewayRetired = m("gateway_retired")
 )
 
 // --- Broken installation ---

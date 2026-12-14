@@ -2187,6 +2187,11 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if !online && unis.GatewayRetired(cfg.Host, time.Unix(int64(d.wall()), 0)) {
+			// Its university switched it off: no network will bring it back.
+			d.final(Error, messages.GatewayRetired)
+			return
+		}
 		if !online {
 			d.offlineAt = d.mono()
 			d.offlineRun++

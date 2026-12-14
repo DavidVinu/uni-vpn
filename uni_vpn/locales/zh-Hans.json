@@ -208,6 +208,7 @@
   "msg.connect_failed.reason": "无法连接到你的大学。",
   "msg.server_untrusted.reason": "你大学的服务器未通过安全检查。",
   "msg.port_in_use": "有其他程序挡住了。Uni VPN 会继续尝试。如果一直这样，请重启电脑。",
+  "msg.gateway_retired": "你的大学已停用这个 VPN。Uni VPN 无法连接到替代它的服务。",
   "msg.program_missing": "Uni VPN 缺少一部分。请点击“修复”。",
   "msg.start_failed": "Uni VPN 无法开始连接。请点击“修复”。",
   "msg.not_elevated": "Uni VPN 缺少所需的权限。请点击“修复”。",
