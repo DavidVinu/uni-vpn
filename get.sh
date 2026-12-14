@@ -17,6 +17,11 @@ case "$(uname -s)" in
   Linux) APP="${XDG_DATA_HOME:-$HOME/.local/share}/uni-vpn/app" ;;
   *) echo "Not supported: $(uname -s). On Windows use get.ps1."; exit 1 ;;
 esac
+# The Go core lives in the same folder: this Python-era installer would copy over it.
+if [ -e "$APP/bin/uni-vpn-core" ]; then
+  echo "The current Uni VPN is installed here; this old installer would break it. See https://vpn.davidvinu.de"
+  exit 1
+fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

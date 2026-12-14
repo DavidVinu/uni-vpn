@@ -146,17 +146,6 @@ The downloads are built by CI (`packaging/`, design in
 inside `/Applications/Uni VPN.app`, the Windows setup `openconnect.exe` with Wintun; the Linux
 packages use the system's, and Python with GTK only for the app window.
 
-The installer scripts (with Python) in a terminal: `irm https://raw.githubusercontent.com/DavidVinu/uni-vpn/main/get.ps1 | iex`
-on Windows (PowerShell), or `./install.sh` from a downloaded copy on Linux and macOS.
-
-What the installer adds when missing:
-
-- Linux: `openconnect`, `ocproxy`, `secret-tool` and Python 3.11+ through apt, dnf, zypper
-  or pacman (sudo asks for your password). On Arch, `ocproxy` comes from the AUR.
-- macOS: Homebrew (it asks first), then `openconnect`, `ocproxy` and Python.
-- Windows: Python 3.12 (python.org's embeddable package) and `openconnect.exe` with Wintun (built
-  by uni-vpn's CI from OpenConnect's signed release), both inside uni-vpn's folder.
-
 The assistant then asks one thing per step: your university, user name and password, the TOTP
 secret if your university uses one (see "Second factor" above, with a live check code), done. Restart open browsers once afterwards.
 Without a desktop (SSH), or with `--no-gui` (`-NoGui` on Windows), the same questions come
@@ -179,8 +168,8 @@ university's VPN server cannot be reached, the listed websites open directly too
 universities' servers cannot be reached from their own network (Halle, HS Flensburg).
 For other universities the list starts empty. Domains go under Settings, Websites.
 
-Without a desktop, `--university ID` (`-University ID` on Windows) picks the university, for
-example `./install.sh --university ethz`.
+Without a desktop, `--university ID` picks the university, for example
+`uni-vpn setup --university ethz`.
 
 ### How the proxy rule reaches the browser
 
