@@ -106,6 +106,9 @@ type System struct {
 	Withdrawn bool
 	// Listening: something takes connections at addr ("host:port"); nil dials it.
 	Listening func(addr string) bool
+	// Packaged: the Windows Store package, whose InstallOnce keeps a proxy server set by hand
+	// without our rule; Cover keeps it too.
+	Packaged bool
 }
 
 // Default acts on this machine.
@@ -119,6 +122,7 @@ func Default() *System {
 		WinSet:     winsys.ProxySet,
 		WinManual:  winsys.ProxyManualGet,
 		Now:        time.Now,
+		Packaged:   platform.Packaged,
 	}
 	if s.macOS() {
 		s.Guard = guardOnMac()
@@ -543,8 +547,9 @@ func (s *System) Cover(httpPort int, backup string) {
 		// Clash Verge Rev deletes AutoConfigURL at each of its starts, and nothing else would put
 		// ours back. A user who empties it by hand gets ours back too while Uni VPN is installed:
 		// uninstalling is the way out. Withdrawn: another account holds the port, so it stays off.
+		// The package keeps a proxy server set by hand beside the empty setting (InstallOnce).
 		if now, err := s.WinGet(); err == nil && now == "" && !s.Withdrawn {
-			if _, err := os.Stat(backupOr(backup)); err == nil {
+			if _, err := os.Stat(backupOr(backup)); err == nil && !(s.Packaged && s.State(httpPort) == "foreign") {
 				_, _ = s.Install(httpPort, backup)
 			}
 		}

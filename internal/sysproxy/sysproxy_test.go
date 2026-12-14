@@ -1711,3 +1711,32 @@ func TestLinuxUninstallKeepsAnotherToolsOffThatCoverReplaced(t *testing.T) {
 		t.Fatal("KDE:", r, k.kde())
 	}
 }
+
+// XA-2: the Store package keeps a proxy server set by hand without our rule (InstallOnce), so
+// its Cover does too. The installed core's Cover puts the rule back (Clash Verge Rev's manual
+// mode deletes AutoConfigURL).
+func TestWindowsPackageCoverKeepsAManualProxy(t *testing.T) {
+	for _, packaged := range []bool{true, false} {
+		reg := &registry{}
+		s := windowsSystem(reg)
+		s.Packaged = packaged
+		manual := ""
+		s.WinManual = func() (string, string, error) { return manual, "", nil }
+		backup := tempBackup(t, "backup.json")
+		s.Install(1081, backup)
+		manual, reg.url = "127.0.0.1:7897", ""
+		if r, _ := s.InstallOnce(1081, backup, false); r != "kept" {
+			t.Fatal(r)
+		}
+		s.Cover(1081, backup)
+		if IsOurs(reg.url, 1081) == packaged {
+			t.Errorf("packaged %v: after Cover %q", packaged, reg.url)
+		}
+		// Without the manual proxy the package's Cover puts the rule back too.
+		manual = ""
+		s.Cover(1081, backup)
+		if !IsOurs(reg.url, 1081) {
+			t.Errorf("packaged %v, no manual proxy: after Cover %q", packaged, reg.url)
+		}
+	}
+}
