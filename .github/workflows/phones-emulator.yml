@@ -998,8 +998,10 @@ jobs:
           }
           launch() {
             # "de.davidvinu.univpn: 1234". LAUNCH_ARGS split on purpose: one argument each.
+            # Bounded: a launch that never returns fails the run with a reason, not at the job's timeout.
             # shellcheck disable=SC2086
-            pid=$(xcrun simctl launch "$@" "$udid" "$bundle" ${LAUNCH_ARGS:-} | awk '{print $NF}')
+            pid=$(perl -e 'alarm shift; exec @ARGV' 240 xcrun simctl launch "$@" "$udid" "$bundle" ${LAUNCH_ARGS:-} | awk '{print $NF}')
+            [ -n "$pid" ] || problem "simctl launch $* did not return a pid within 240 s"
             echo "launched, pid $pid"
           }
           alive() { [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; }
