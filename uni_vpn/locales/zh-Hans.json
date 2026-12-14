@@ -77,6 +77,8 @@
   "setup.all_set_signout": "大学网站现在会自动通过 VPN 打开。请注销电脑一次，然后重新登录。",
   "setup.all_set_no_domains": "请在“设置 > 网站”中添加需要经过大学网络的网站。",
   "setup.all_set_no_domains_signout": "请在“设置 > 网站”中添加需要经过大学网络的网站，然后注销电脑一次，再重新登录。",
+  "setup.not_connected_sub": "打开大学网站时，Uni VPN 会自动连接。请关闭并重新打开一次浏览器。",
+  "setup.not_connected_signout": "打开大学网站时，Uni VPN 会自动连接。请注销电脑一次，然后重新登录。",
   "setup.finish_first": "请先完成设置",
   "main.connect": "连接",
   "main.disconnect": "断开连接",
