@@ -2382,7 +2382,8 @@ func (d *Daemon) connectLoop(ctx context.Context) {
 			d.logf(slog.LevelWarn, "Tunnel dropped (exit code %s)", returnCode(tun))
 		}
 		message := messages.ConnectionLost
-		if classified {
+		if classified && v.Message != messages.ConnectFailed.Text {
+			// Not "could not connect" for a tunnel that was up (Session terminated by server).
 			message = messages.ByText(v.Message)
 		}
 		d.lastError = &lastError{message.Text, d.wall()}
