@@ -148,7 +148,7 @@ packages use the system's, and Python with GTK only for the app window.
 
 The assistant then asks one thing per step: your university, user name and password, the TOTP
 secret if your university uses one (see "Second factor" above, with a live check code), done. Restart open browsers once afterwards.
-Without a desktop (SSH), or with `--no-gui` (`-NoGui` on Windows), the same questions come
+Without a desktop (SSH), or with `--no-gui`, the same questions come
 in the terminal.
 
 At Heidelberg, `https://sogo.uni-heidelberg.de` and `https://elearning-med.uni-heidelberg.de`

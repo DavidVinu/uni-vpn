@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -440,13 +441,48 @@ func (s *System) kdeManual(desktopOnly bool) *pac.Upstream {
 		strings.Split(get("NoProxyFor"), ","))
 }
 
-// loopback: host is this computer.
-func loopback(host string) bool {
+// loopback: host is this computer: localhost, 127.0.0.0/8 (also short forms like 127.1),
+// ::1, or 0.0.0.0 and ::, which connect here too.
+func loopback(host string) bool { return localIP(host) != "" }
+
+// localIP: host as an address to dial when it is this computer, else "".
+func localIP(host string) string {
+	host = strings.Trim(host, "[]")
 	if strings.EqualFold(host, "localhost") {
-		return true
+		return host
 	}
-	ip := net.ParseIP(strings.Trim(host, "[]"))
-	return ip != nil && ip.IsLoopback()
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() || ip.IsUnspecified() {
+			return ip.String()
+		}
+		return ""
+	}
+	// 127.1 and 127.0.1, which browsers read as 127.0.0.1: the last part fills the rest.
+	parts := strings.Split(host, ".")
+	if len(parts) < 2 || len(parts) > 3 || parts[0] != "127" {
+		return ""
+	}
+	ip := net.IPv4(127, 0, 0, 0).To4()
+	for i, p := range parts[1:] {
+		last := i == len(parts)-2
+		bits := 8
+		if last {
+			bits = 8 * (4 - len(parts) + 1)
+		}
+		n, err := strconv.ParseUint(p, 10, bits)
+		if err != nil {
+			return ""
+		}
+		if !last {
+			ip[1+i] = byte(n)
+			continue
+		}
+		for j := 3; j > i; j-- {
+			ip[j] = byte(n)
+			n >>= 8
+		}
+	}
+	return ip.String()
 }
 
 // listening: something takes connections at addr ("host:port").
@@ -466,22 +502,36 @@ func (s *System) listening(addr string) bool {
 // that is gone (Clash Verge Rev's 127.0.0.1:7897). Put back, such a manual proxy would leave the
 // browsers without internet.
 func (s *System) deadLocal(up *pac.Upstream) bool {
-	if up == nil {
-		return false
+	addrs := localServers(up)
+	for _, addr := range addrs {
+		if s.listening(addr) {
+			return false
+		}
 	}
-	asked := map[string]bool{}
+	return len(addrs) > 0
+}
+
+// localServers: the addresses to dial of up's servers when every one is at this computer, else
+// none.
+func localServers(up *pac.Upstream) []string {
+	if up == nil {
+		return nil
+	}
+	var addrs []string
 	for _, answer := range []string{up.HTTP, up.HTTPS} {
 		for _, part := range strings.Split(answer, ";") {
 			f := strings.Fields(part)
-			if len(f) != 2 || asked[f[1]] {
+			if len(f) != 2 {
 				continue
 			}
-			host, _, err := net.SplitHostPort(f[1])
-			if err != nil || !loopback(host) || s.listening(f[1]) {
-				return false
+			host, port, err := net.SplitHostPort(f[1])
+			if err != nil || localIP(host) == "" {
+				return nil
 			}
-			asked[f[1]] = true
+			if addr := net.JoinHostPort(localIP(host), port); !slices.Contains(addrs, addr) {
+				addrs = append(addrs, addr)
+			}
 		}
 	}
-	return len(asked) > 0
+	return addrs
 }
