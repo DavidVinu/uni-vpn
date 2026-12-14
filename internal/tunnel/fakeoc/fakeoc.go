@@ -19,6 +19,8 @@
 //	FAKE_TOKEN_FILE     file the contents of --token-secret=@file are appended to
 //	                    (read shortly before becoming ready, like openconnect when generating the code)
 //	FAKE_SCRIPT_ERROR   with UNI_VPN_STATE: an ERROR line the vpnc script reports
+//	FAKE_RECONNECT      after SIGUSR2: "" (default) back with the cookie, like openconnect 9.12 |
+//	                    hang (never back) | rejected (the cookie expired: exit 1)
 package fakeoc
 
 import (
@@ -216,6 +218,18 @@ func openconnect(args []string) int {
 		for s := range sigs {
 			if isReconnectSignal(s) {
 				log("SIGUSR2 received")
+				log("Caller paused the connection")
+				log("User requested reconnect")
+				switch os.Getenv("FAKE_RECONNECT") {
+				case "hang":
+				case "rejected":
+					log("Got inappropriate HTTP CONNECT response: HTTP/1.1 401 Cookie is not acceptable")
+					log("Cookie was rejected by server; exiting.")
+					os.Exit(1)
+				default:
+					log("Got CONNECT response: HTTP/1.1 200 CONNECTED")
+					log("CSTP connected. DPD 30, Keepalive 20")
+				}
 				continue
 			}
 			if mode == "ignore_sigterm" {

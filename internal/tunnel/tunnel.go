@@ -111,6 +111,7 @@ type Tunnel struct {
 	stoppedByUs    bool
 	startedAt      time.Time
 	readyAt        time.Time
+	reconnected    chan struct{} // Reconnect's, closed at reconnectedMarker
 }
 
 const tailLen = 20
@@ -690,6 +691,10 @@ func (t *Tunnel) handleLine(text string) {
 			}
 		}
 	}
+	if t.reconnected != nil && strings.HasPrefix(text, reconnectedMarker) {
+		close(t.reconnected)
+		t.reconnected = nil
+	}
 	if t.classifier.OTPGenerated && t.otpGeneratedAt.IsZero() {
 		t.otpGeneratedAt = time.Now()
 	}
@@ -846,12 +851,30 @@ func (t *Tunnel) killWrapper() {
 	t.logf(slog.LevelWarn, "pkill exit code %d (0 = matched, 1 = no match, 2 = syntax error)", code)
 }
 
-// Reconnect asks openconnect to reconnect (SIGUSR2) where the platform has that signal.
-func (t *Tunnel) Reconnect() {
-	if proc := t.process(); proc != nil && !t.HasExited() {
-		_ = reconnectSignal(proc)
+// Reconnect asks openconnect to reconnect with its session's cookie, without a new sign-in
+// (SIGUSR2). The channel is closed once openconnect reports the connection made again; nil when
+// it cannot be asked: no such signal (Windows), or openconnect is not running.
+func (t *Tunnel) Reconnect() <-chan struct{} {
+	proc := t.process()
+	if proc == nil || t.HasExited() {
+		return nil
 	}
+	back := make(chan struct{})
+	t.mu.Lock()
+	t.reconnected = back
+	t.mu.Unlock()
+	if reconnectSignal(proc) != nil {
+		t.mu.Lock()
+		t.reconnected = nil
+		t.mu.Unlock()
+		return nil
+	}
+	return back
 }
+
+// reconnectedMarker: openconnect's line once the CSTP connection is made again (9.12 after
+// "User requested reconnect").
+const reconnectedMarker = "CSTP connected"
 
 func (t *Tunnel) process() *os.Process {
 	t.mu.Lock()
