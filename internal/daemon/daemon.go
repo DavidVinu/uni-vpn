@@ -376,7 +376,11 @@ func New(cfg *config.Config, log *slog.Logger, opts Options) *Daemon {
 		}
 	}
 	if opts.ProxyInstall == nil {
-		opts.ProxyInstall = func(port int, _ bool) (string, error) { return sysproxy.Install(port, "") }
+		opts.ProxyInstall = func(port int, withdrawn bool) (string, error) {
+			sys := sysproxy.Default()
+			sys.Withdrawn = withdrawn
+			return sys.Install(port, "")
+		}
 		if platform.Packaged {
 			opts.ProxyInstall = func(port int, withdrawn bool) (string, error) {
 				return sysproxy.InstallOnce(port, "", withdrawn)

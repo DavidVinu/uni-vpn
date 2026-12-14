@@ -138,7 +138,7 @@ func newHarness(t *testing.T) *harness {
 			h.proxyCalls = append(h.proxyCalls, port)
 			return h.proxyResult, nil
 		},
-		ProxyUninstall:      func() (string, error) { return "restored", nil },
+		ProxyUninstall:      func(bool) (string, error) { return "restored", nil },
 		OtherAccountListens: func(int) bool { return h.otherListens },
 		StorePassword: func(user, pw string) error {
 			h.stored = append(h.stored, [2]string{user, pw})
@@ -707,16 +707,22 @@ func TestUninstallRemovesTheRuleLeftOffMarkerFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	var markerAtUninstall error
+	var told bool
 	proxyUninstall := h.s.ProxyUninstall
-	h.s.ProxyUninstall = func() (string, error) {
+	h.s.ProxyUninstall = func(was bool) (string, error) {
 		_, markerAtUninstall = os.Stat(withdrawn)
-		return proxyUninstall()
+		told = was
+		return proxyUninstall(was)
 	}
 	if code := h.uninstall(Args{Yes: true}); code != 0 {
 		t.Fatal(code, h.out.String())
 	}
 	if !os.IsNotExist(markerAtUninstall) {
 		t.Fatal("marker still there when the rule was removed", markerAtUninstall)
+	}
+	// VB-3: an empty setting on Windows is then the withdraw's, and the backup comes back.
+	if !told {
+		t.Fatal("the uninstall was not told the rule was withdrawn")
 	}
 }
 
@@ -1003,7 +1009,7 @@ func TestWindowsUninstallWithoutAdminRightsChangesNothing(t *testing.T) {
 	h.setup(Args{})
 	h.s.GOOS = "windows"
 	h.s.IsAdmin = func() bool { return false }
-	h.s.ProxyUninstall = func() (string, error) { t.Fatal("proxy restored"); return "", nil }
+	h.s.ProxyUninstall = func(bool) (string, error) { t.Fatal("proxy restored"); return "", nil }
 	if code := h.uninstall(Args{Yes: true}); code != 1 || h.svc.removed != 0 {
 		t.Fatal(code)
 	}
@@ -1038,7 +1044,7 @@ func TestUninstallFailuresAreReportedNotHidden(t *testing.T) {
 	h := newHarness(t)
 	h.setup(Args{})
 	h.svc.result = false
-	h.s.ProxyUninstall = func() (string, error) { return "failed", nil }
+	h.s.ProxyUninstall = func(bool) (string, error) { return "failed", nil }
 	if code := h.uninstall(Args{}); code != 1 {
 		t.Fatal(code)
 	}

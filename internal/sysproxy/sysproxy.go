@@ -99,6 +99,10 @@ type System struct {
 	// Guard is the Mac's guard of the proxy rule where it runs (guard.go): it switches our
 	// rule on and off, Install, Uninstall, Refresh, Cover and Withdraw only tell it.
 	Guard GuardClient
+	// Withdrawn: our Withdraw switched the rule off, or setup left it off (WithdrawnName).
+	// Install then keeps the backup (the setting now is the withdraw's, not the user's
+	// choice), and Uninstall on Windows restores the backup over an empty setting.
+	Withdrawn bool
 }
 
 // Default acts on this machine.
@@ -383,8 +387,9 @@ func (s *System) Restore(saved *Snapshot) error {
 		if w := saved.withoutOurs(defaultHTTPPort).Windows; w != nil {
 			url = w.URL
 		}
-		// Another rule the user chose since stays.
-		if now, err := s.WinGet(); err == nil && now != "" && !LooksOurs(now) {
+		// Only while the setting is still our rule (or withdrawn, or cannot be read): another
+		// rule or none the user chose since stays.
+		if now, err := s.WinGet(); err == nil && !LooksOurs(now) && (now != "" || !s.Withdrawn) {
 			return nil
 		}
 		return s.WinSet(url)
@@ -825,7 +830,7 @@ func (s *System) Install(httpPort int, backup string) (string, error) {
 	} else {
 		// Repair, or the installer again: macOS services added since are backed up too.
 		backUpNew(backup, before, httpPort, func(Service) bool { return true })
-		if s.linux() {
+		if s.linux() && !s.Withdrawn {
 			backUpLatest(backup, before, httpPort)
 		}
 	}
@@ -877,7 +882,9 @@ func (s *System) InstallOnce(httpPort int, backup string, withdrawn bool) (strin
 			return "kept", nil
 		}
 	}
-	return s.Install(httpPort, backup)
+	c := *s
+	c.Withdrawn = s.Withdrawn || withdrawn
+	return c.Install(httpPort, backup)
 }
 
 // otherRule: an automatic proxy setting that is not ours is on (on Windows; elsewhere any

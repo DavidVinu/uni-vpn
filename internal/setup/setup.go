@@ -100,8 +100,9 @@ type Setup struct {
 	Run        service.Runner
 	UID        int
 
-	ProxyInstall   func(httpPort int) (string, error)
-	ProxyUninstall func() (string, error)
+	ProxyInstall func(httpPort int) (string, error)
+	// ProxyUninstall: withdrawn is the core's marker (sysproxy.WithdrawnName) from before.
+	ProxyUninstall func(withdrawn bool) (string, error)
 	// OtherAccountListens: a program of another account of this computer accepts on
 	// 127.0.0.1:port (sockowner.OtherAccountListens).
 	OtherAccountListens func(port int) bool
@@ -192,8 +193,17 @@ func New(root string) *Setup {
 	s := &Setup{
 		GOOS: goos, Root: root, Binary: binary, Out: os.Stdout, Getenv: os.Getenv, Home: home,
 		IsTerminal: isTerminal, FindBinary: platform.FindBinary, Service: manager, Run: service.Exec, UID: os.Getuid(),
-		ProxyInstall:        func(port int) (string, error) { return askingSystem(goos).Install(port, "") },
-		ProxyUninstall:      func() (string, error) { return askingSystem(goos).Uninstall("") },
+		ProxyInstall: func(port int) (string, error) {
+			sys := askingSystem(goos)
+			_, err := os.Stat(filepath.Join(platform.StateDir(), sysproxy.WithdrawnName))
+			sys.Withdrawn = err == nil
+			return sys.Install(port, "")
+		},
+		ProxyUninstall: func(withdrawn bool) (string, error) {
+			sys := askingSystem(goos)
+			sys.Withdrawn = withdrawn
+			return sys.Uninstall("")
+		},
 		OtherAccountListens: sockowner.OtherAccountListens, EnsureGuard: ensureGuard(goos, binary),
 		StorePassword: keyring.StorePassword, StoreTOTP: keyring.StoreTotp,
 		DeletePassword: keyring.DeletePassword, DeleteTOTP: keyring.DeleteTotp,
@@ -1004,8 +1014,11 @@ func (s *Setup) Uninstall(a Args) (int, error) {
 	}
 	failed := false
 	// First, so the core does not put the rule back while it is removed (reinstateRule).
-	os.Remove(filepath.Join(platform.StateDir(), sysproxy.WithdrawnName))
-	proxy, err := s.ProxyUninstall()
+	marker := filepath.Join(platform.StateDir(), sysproxy.WithdrawnName)
+	_, err := os.Stat(marker)
+	withdrawn := err == nil
+	os.Remove(marker)
+	proxy, err := s.ProxyUninstall(withdrawn)
 	if err != nil {
 		return 1, err
 	}

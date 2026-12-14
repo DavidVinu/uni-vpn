@@ -1284,9 +1284,15 @@ func TestWindowsBackupAndUninstallLeaveOurRuleOutAndALaterOneIn(t *testing.T) {
 	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://wpad.corp/proxy.pac" || exists(backup) {
 		t.Fatal(r, reg.url)
 	}
-	// Withdrawn (another account held the port): the backup comes back.
+	// VB-3: none chosen since (the company's PAC was on before the install) stays.
 	os.WriteFile(backup, []byte(`{"windows": {"url": "http://old/wpad.dat"}}`), 0o600)
 	reg.url = ""
+	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "" {
+		t.Fatal(r, reg.url)
+	}
+	// Withdrawn (another account held the port): the backup comes back.
+	os.WriteFile(backup, []byte(`{"windows": {"url": "http://old/wpad.dat"}}`), 0o600)
+	s.Withdrawn = true
 	if r, _ := s.Uninstall(backup); r != "restored" || reg.url != "http://old/wpad.dat" {
 		t.Fatal(r, reg.url)
 	}
@@ -1367,5 +1373,28 @@ func TestLinuxWithdrawDoesNotCountTheSessionLines(t *testing.T) {
 	k.keys["kde ProxyType"] = "0"
 	if ks.withdraw(1081, backup) {
 		t.Errorf("KDE: GNOME's copy counted, %s", k.gnome())
+	}
+}
+
+// VB-4: a core from before round 5 withdrew the rule with mode 'none' over the company's PAC.
+// After the update the core reinstates it (withdrawn): that 'none' is not the user's choice, so
+// the backup keeps the company's PAC for the next withdraw and the uninstall.
+func TestLinuxReinstateKeepsTheBackup(t *testing.T) {
+	g := &settings{keys: map[string]string{"org.gnome.system.proxy mode": "'auto'",
+		"org.gnome.system.proxy autoconfig-url": "'http://wpad.corp/proxy.pac'"}}
+	backup := tempBackup(t, "b.json")
+	gnome(g.run).Install(1081, backup)
+	g.keys["org.gnome.system.proxy mode"] = "'none'"
+	s := gnome(g.run)
+	s.Withdrawn = true
+	if r, _ := s.Install(1081, backup); r != "ok" || s.State(1081) != "ok" {
+		t.Fatal(r, g.gnome())
+	}
+	if got := readBackup(t, backup); !strings.Contains(got, "wpad.corp") {
+		t.Errorf("backup lost the company PAC: %s", got)
+	}
+	gnome(g.run).Uninstall(backup)
+	if g.gnome() != "'auto' 'http://wpad.corp/proxy.pac'" {
+		t.Errorf("after uninstall: %s", g.gnome())
 	}
 }
