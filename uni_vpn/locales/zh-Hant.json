@@ -112,6 +112,7 @@
   "settings.about": "關於",
   "settings.log": "記錄",
   "settings.auto_update": "自動更新",
+  "settings.count_setup": "匿名計入安裝統計",
   "settings.version": "版本",
   "settings.devices": "裝置",
   "sync.add": "新增裝置",

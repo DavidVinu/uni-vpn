@@ -1,0 +1,52 @@
+# vpn.davidvinu.de: static download page of github.com/DavidVinu/uni-vpn (site/ on main).
+# TLS ends at the Cloudflare edge; cloudflared connects to this loopback listener.
+# The access log feeds the anonymous statistics (GoatCounter, uni-vpn-stats-import) and is
+# emptied every day (uni-vpn-stats-trim): the privacy page promises at most 24 hours.
+
+{
+	admin off
+	auto_https off
+	default_bind 127.0.0.1
+}
+
+http://vpn.davidvinu.de:18097, http://127.0.0.1:18097 {
+	root * {$HOME}/.local/share/uni-vpn-site/www
+	encode gzip
+
+	log {
+		output file {$HOME}/.local/share/uni-vpn-stats/access.log {
+			roll_size 100MiB
+			roll_keep 1
+			roll_keep_for 24h
+		}
+		format json
+	}
+
+	header {
+		-Server
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Strict-Transport-Security "max-age=31536000"
+		?Cache-Control "public, max-age=300"
+	}
+
+	# A download button: counted from the log, then GitHub serves the file. no-store, or
+	# Cloudflare keeps the redirect of an .exe or .apk and the next downloads never get here.
+	@get path_regexp get ^/get/(uni-vpn[A-Za-z0-9._-]*)$
+	handle @get {
+		header Cache-Control "no-store"
+		redir https://github.com/DavidVinu/uni-vpn/releases/latest/download/{re.get.1} 302
+	}
+
+	# A finished setup (internal/daemon/setupcount.go), counted from the log.
+	@setup path_regexp setup ^/ping/setup/(mac|windows|linux|android|ios)$
+	handle @setup {
+		header Cache-Control "no-store"
+		respond 204
+	}
+
+	handle {
+		file_server
+	}
+}

@@ -110,6 +110,7 @@
   "settings.about": "About",
   "settings.log": "Log",
   "settings.auto_update": "Automatic updates",
+  "settings.count_setup": "Count my setup anonymously",
   "settings.version": "Version",
   "settings.devices": "Devices",
   "sync.add": "Add a device",

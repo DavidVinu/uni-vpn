@@ -154,6 +154,14 @@ fun SettingsScreen(model: AppModel) {
                         },
                     )
                 }
+                val counted = status.optBoolean("count_setup", true)
+                ListItem(
+                    headlineContent = { Text(model.t("settings.count_setup")) },
+                    trailingContent = { Switch(checked = counted, onCheckedChange = null) },
+                    modifier = Modifier.toggleable(value = counted, role = Role.Switch) { on ->
+                        scope.launch { model.post("/api/count-setup", JSONObject().put("enabled", on)) }
+                    },
+                )
                 Section(model.t("settings.about"))
                 SettingRow(model.t("settings.log"), null, { model.open(Screen.Log) })
                 SettingRow(model.t("phone.licenses"), null, { model.open(Screen.Licenses) })

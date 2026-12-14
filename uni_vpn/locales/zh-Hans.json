@@ -112,6 +112,7 @@
   "settings.about": "关于",
   "settings.log": "日志",
   "settings.auto_update": "自动更新",
+  "settings.count_setup": "匿名计入安装统计",
   "settings.version": "版本",
   "settings.devices": "设备",
   "sync.add": "添加设备",

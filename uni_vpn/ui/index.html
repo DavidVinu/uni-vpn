@@ -301,6 +301,7 @@ input.switch:focus-visible{box-shadow:0 0 0 2px var(--accent)}
     <div class="list">
       <details><summary><span data-t="settings.log"></span></summary><div class="body"><pre id="log"></pre></div></details>
       <label class="item" id="row-auto-update"><span data-t="settings.auto_update"></span><input type="checkbox" class="switch" id="auto-update" role="switch"></label>
+      <label class="item"><span data-t="settings.count_setup"></span><input type="checkbox" class="switch" id="count-setup" role="switch"></label>
       <div class="item"><span data-t="settings.version"></span><span class="small" id="v-ver"></span></div>
     </div>
   </section>
@@ -335,7 +336,7 @@ input.switch:focus-visible{box-shadow:0 0 0 2px var(--accent)}
 const $ = (id) => document.getElementById(id);
 const H = {"X-Uni-VPN": "1", "Content-Type": "application/json"};
 let S = null, view = null, setupDone = false, submitting = false, setupSent = false, domainsShown = false, connectRequested = 0,
-  codeTimer = null, refreshing = false, autoUpdateSaving = false, changing = false, languageSaving = false,
+  codeTimer = null, refreshing = false, autoUpdateSaving = false, countSetupSaving = false, changing = false, languageSaving = false,
   switched = false, domainsBase = "", removeError = null, removeSeen = false, changeWebsites = "", changeFromMain = false, pageCore;
 // Inside the Uni VPN app window (not a browser tab): no page title, no browser context menu.
 if (new URLSearchParams(location.search).has("app")) {
@@ -499,6 +500,7 @@ function render() {
   if (!autoUpdateSaving) $("auto-update").checked = S.auto_update !== false;
   // The Microsoft Store updates its copy itself.
   $("row-auto-update").hidden = S.auto_update === null;
+  if (!countSetupSaving) $("count-setup").checked = S.count_setup !== false;
   $("v-dom").textContent = plural("settings.domain_count", (S.domains || []).length);
   // Only on change, so a selection in the log survives the next poll.
   const log = (S.log_tail || []).join("\n");
@@ -1398,6 +1400,17 @@ $("auto-update").onchange = async () => {
   box.disabled = false;
   if (focused) box.focus();
   autoUpdateSaving = false;
+  refresh();
+};
+$("count-setup").onchange = async () => {
+  const box = $("count-setup"), focused = document.activeElement === box;
+  countSetupSaving = true;
+  box.disabled = true;
+  const r = await send("/api/count-setup", {enabled: box.checked});
+  if (!r.ok) box.checked = !box.checked;
+  box.disabled = false;
+  if (focused) box.focus();
+  countSetupSaving = false;
   refresh();
 };
 $("language").onchange = async () => {

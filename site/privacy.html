@@ -55,8 +55,9 @@ oder Analysedienste. Aufrufe und Downloads zähle ich anonym auf meinem
 eigenen Server.</li>
 <li>Die Downloads liegen bei GitHub.</li>
 <li>Die App Uni VPN schickt mir keine Daten, außer verschlüsselt, wenn
-Sie Ihre Geräte abgleichen (siehe 5.). Ich erhalte von der App keine
-Nutzungsstatistik und keine Fehlerberichte.</li>
+Sie Ihre Geräte abgleichen, und einmal die Meldung, dass die Einrichtung
+geklappt hat, ohne Angaben zu Ihnen (siehe 5.). Ich erhalte von der App
+keine Nutzungsstatistik und keine Fehlerberichte.</li>
 </ul>
 <h2 id="diese-website">3. Diese Website</h2>
 <h3 id="hosting-und-server-logdateien">Hosting und
@@ -123,7 +124,8 @@ geht wie bisher direkt ins Internet. Auf Android richtet die App dafür
 eine VPN-Verbindung des Systems ein, die nur diese Websites an die App
 weiterleitet; den übrigen Datenverkehr sieht die App nicht.</p>
 <p>Die App sendet mir keine Daten, außer Sie gleichen Ihre Geräte
-ab (unten, Nummer 5). Es gibt keine Nutzungsstatistik, keine
+ab (unten, Nummer 5), und einmal die Meldung, dass die Einrichtung
+geklappt hat (unten, Nummer 8). Es gibt keine Nutzungsstatistik, keine
 Fehlerberichte und kein Benutzerkonto bei mir. Für die übrigen Daten in
 der App bin ich daher nicht verantwortlich im Sinne der DSGVO. Trotzdem
 erkläre ich hier, was die App tut.</p>
@@ -237,6 +239,17 @@ Beispiel openconnect) aus den Paketquellen Ihrer Linux-Distribution.
 Nur bei Installation über die Terminal-Skripte laden diese zusätzlich
 Software von GitHub, python.org, Homebrew oder nuget.org (Microsoft).
 Diese Anbieter sehen dabei Ihre IP-Adresse.</li>
+<li><strong>Diese Website, einmal nach der Einrichtung.</strong> Wenn
+die erste Verbindung geklappt hat, ruft die App einmal die Adresse
+vpn.davidvinu.de/ping/setup/&lt;System&gt; auf, zum Beispiel
+/ping/setup/mac. Sie sendet dabei nur das Betriebssystem und die
+Versionsnummer der App, keinen Benutzernamen, keine Universität und
+keine Kennung. Mein Server zählt den Aufruf wie unter 3. beschrieben
+(Anonyme Statistik); Ihre IP-Adresse steht dabei höchstens 24 Stunden in
+der Logdatei. Zweck: wissen, wie viele Menschen die Einrichtung auf
+welchem Betriebssystem schaffen. Rechtsgrundlage ist Art. 6 Abs. 1 lit.
+f DSGVO. Sie können widersprechen, indem Sie in den Einstellungen
+"Einrichtung anonym mitzählen" ausschalten.</li>
 </ol>
 <p>Das App-Fenster auf Computern zeigt nur eine Seite auf Ihrem eigenen Computer an.
 Es nutzt dafür die Web-Komponente Ihres Betriebssystems (WebView2 unter
@@ -278,7 +291,8 @@ analytics. I count visits and downloads anonymously on my own
 server.</li>
 <li>The downloads are hosted on GitHub.</li>
 <li>The Uni VPN app sends no data to me, except encrypted when you sync
-your devices (see section 5). I receive no usage statistics and no crash
+your devices, and once the message that setup worked, with nothing
+about you (see section 5). I receive no usage statistics and no crash
 reports from the app.</li>
 </ul>
 <h2 id="this-website">3. This website</h2>
@@ -341,7 +355,8 @@ the internet as before. On Android the app sets up a system VPN
 connection for this that only hands these websites to the app; the app
 does not see the rest of your traffic.</p>
 <p>The app sends no data to me, unless you sync your devices (below,
-number 5). There are no usage statistics, no crash reports and no
+number 5), and once the message that setup worked (below, number 8).
+There are no usage statistics, no crash reports and no
 account with me. I am therefore not the controller under the GDPR for
 the other data in the app. Still, here is what the app does.</p>
 <h3 id="what-is-stored-on-your-computer">What is stored on your
@@ -445,6 +460,16 @@ example openconnect) from your Linux distribution's package sources.
 Only when installing with the terminal scripts, they also download
 software from GitHub, python.org, Homebrew or nuget.org (Microsoft).
 These providers see your IP address.</li>
+<li><strong>This website, once after setup.</strong> When the first
+connection worked, the app opens the address
+vpn.davidvinu.de/ping/setup/&lt;system&gt; once, for example
+/ping/setup/mac. It only sends the operating system and the app's
+version number, no user name, no university and no identifier. My server
+counts the request as described in section 3 (Anonymous statistics);
+your IP address stays in the log file for at most 24 hours. Purpose:
+knowing how many people finish setup on which operating system. The
+legal basis is Art. 6(1)(f) GDPR. You can object by switching off "Count
+my setup anonymously" in Settings.</li>
 </ol>
 <p>The app window on computers only shows a page on your own computer. It uses your
 operating system's web component for this (WebView2 on Windows, WebKit
