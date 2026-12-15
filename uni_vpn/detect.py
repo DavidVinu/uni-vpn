@@ -48,6 +48,8 @@ class Detection:
     second_password: bool = False
     message: str = ""
     error: str = ""
+    # The form's message or banner names Duo, or "push" in the second password field.
+    duo: bool = False
 
     def suggestion(self) -> dict:
         """Profile values for the setup assistant. The second factor is a guess: a second password
@@ -55,6 +57,8 @@ class Detection:
         or show the OTP field only after the password (Heidelberg)."""
         if self.saml:
             mfa = "saml"
+        elif self.second_password and self.duo:
+            mfa = "duo_push"
         elif self.second_password:
             mfa = "totp_field"
         else:
@@ -64,6 +68,7 @@ class Detection:
 
     def as_dict(self) -> dict:
         data = asdict(self)
+        del data["duo"]
         data["error"] = str(self.error)
         data["error_t"] = as_json(self.error)
         data["suggestion"] = self.suggestion()
@@ -126,7 +131,15 @@ def parse_reply(data: bytes, host: str, usergroup: str = "") -> Detection:
     if not result.group:
         result.group = (root.findtext("opaque/group-alias") or "").strip()
     result.second_password = any(f["name"] == "secondary_password" for f in result.fields)
+    result.duo = says_duo(result.message + "\n" + (auth.findtext("banner") or ""))
     return result
+
+
+def says_duo(text: str) -> bool:
+    """The form tells to answer Duo in the second password field (vpn.ncsu.edu's banner: "in the
+    Second Password field type push or a passcode")."""
+    lowered = text.lower()
+    return "duo" in lowered or ("push" in lowered and "second password" in lowered)
 
 
 class _RepostRedirects(urllib.request.HTTPRedirectHandler):

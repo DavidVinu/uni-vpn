@@ -18,6 +18,7 @@ class UniVpnApp : Application() {
         // A process that ended without onDestroy (force-stop, crash) left the widget "on". The
         // tile redraws itself when the panel opens.
         VpnWidget.update(this)
+        UniVpnService.restore(this)
     }
 }
 

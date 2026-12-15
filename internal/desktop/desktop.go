@@ -834,6 +834,46 @@ func (d *Desktop) RestartApp(port int) bool {
 	return d.restartLinux(port)
 }
 
+// HandOverStaleCopy ends a copy of the app window from before the updates (on macOS the one
+// in /Applications, which Launchpad, Spotlight and uni-vpn:// links open) while the updated one
+// runs, and opens the updated one's window instead. Only that copy ends: RestartApp would also
+// end the updated menu bar item. False when there is nothing to hand over.
+func (d *Desktop) HandOverStaleCopy() bool {
+	app := d.UpdatedMacApp()
+	if app == "" {
+		return false
+	}
+	ended := false
+	for _, stale := range []string{d.PackagedApp(), filepath.Join(d.Home(), "Applications", AppName+".app")} {
+		if stale == "" || filepath.Clean(stale) == filepath.Clean(app) {
+			continue
+		}
+		program := filepath.Join(stale, "Contents", "MacOS", AppName)
+		if d.quiet("pkill", "-U", strconv.Itoa(d.UID), "-f", "^"+regexp.QuoteMeta(program)+"( |$)") {
+			ended = true
+		}
+	}
+	if !ended {
+		return false
+	}
+	// The running updated app shows its window (applicationShouldHandleReopen).
+	d.quiet("open", "-a", app)
+	return true
+}
+
+// UpdatedAppRunning reports whether the app the updates installed runs on macOS, asked of the
+// process list: its menu bar item's polls can be slowed (App Nap), so their age alone does not
+// tell an opened old copy from the item before the update. Anchored on its own program, so the
+// core inside the app or a copy elsewhere does not count.
+func (d *Desktop) UpdatedAppRunning() bool {
+	app := d.UpdatedMacApp()
+	if app == "" {
+		return false
+	}
+	program := filepath.Join(app, "Contents", "MacOS", AppName)
+	return d.quiet("pgrep", "-U", strconv.Itoa(d.UID), "-f", "^"+regexp.QuoteMeta(program)+"( |$)")
+}
+
 // UseUpdatedApp points the macOS login item at the app the updates installed, for the next
 // login; the running app window switches over by itself. A login item on an updated app that
 // is gone (the update went back) moves to the app in Launchpad.

@@ -149,10 +149,10 @@ fun SetupFlow(model: AppModel, activity: MainActivity) {
     var pairCode by rememberSaveable { mutableStateOf("") }
     // Whose answer model.pairResult is (it survives turning the phone, like the page).
     val pairOwner = rememberSaveable { UUID.randomUUID().toString() }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
     // Finish was tapped while nothing connected: the last page does not say "All set".
     var notConnected by rememberSaveable { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) } // Next again with the same mistake: read out again
+    var attempt by rememberSaveable { mutableIntStateOf(0) } // Next again with the same mistake: read out again
     fun fail(text: String) { error = text; attempt++ }
 
     LaunchedEffect(Unit) {

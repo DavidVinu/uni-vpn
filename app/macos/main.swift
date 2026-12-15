@@ -88,6 +88,12 @@ var texts: [String: String] = [
 ]
 func t(_ key: String) -> String { texts[key] ?? key }
 
+// What the window shows while nothing answers, instead of a blank page (showDown).
+let downPage = "<!doctype html><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><style>"
+    + "body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;"
+    + "background:#f4f5f7;color:#6e6e73;font:15px -apple-system,system-ui,sans-serif}"
+    + "@media (prefers-color-scheme:dark){body{background:#141416;color:#9a9aa3}}</style><p>{}</p>"
+
 // The background-items hint (askBackgroundIfOff) comes when the service cannot run, so it cannot
 // send it: the same texts as uni_vpn/locales, in the first of the user's languages that has them
 // (as internal/i18n Negotiate picks the menus' language).
@@ -154,6 +160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var instance = readInstance(nil)
     lazy var allowed: Bool = instance == nil && isSetUp()
     var shown: String?
+    var down = false  // shown is the "Not running" note (showDown)
+    var loadFailed = false  // the page's last load failed (nothing answered)
 
     func applicationDidFinishLaunching(_ note: Notification) {
         // Started by the copy it replaces after an update: that one quits first.
@@ -320,7 +328,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         if !page.isEmpty, let url = URL(string: "?app=1" + page, relativeTo: base) { target = url.absoluteURL }
         if allowed {
             shown = nil
+            down = false
             view.load(URLRequest(url: target))
+        } else if misses >= 2 && (shown == nil || shown == "") {
+            showDown()  // until this account's uni-vpn answers (check)
         } else if shown == nil {
             showInstead("")  // until this account's uni-vpn answers (check)
         }
@@ -346,21 +357,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let was = self.allowed
         self.allowed = allowed
         guard let view = webView else { return }
-        if let instead = instead, instead != shown {
+        if let instead = instead, instead != shown, !(instead.isEmpty && down) {
+            // The note (noteDown) stands for the blank page: replacing it every poll flickers.
             showInstead(instead)
         } else if allowed && !was && shown != nil && windowOpen {
             shown = nil
+            down = false
             view.load(URLRequest(url: target))  // this account's again: the page asked for last
         }
     }
 
     func showInstead(_ instead: String) {
         shown = instead
+        down = false
         if instead.isEmpty {
             webView?.load(URLRequest(url: URL(string: "about:blank")!))
         } else {
             webView?.loadHTMLString(instead, baseURL: nil)
         }
+    }
+
+    // Nothing answers for two polls and the window has nothing (or a failed load): a short note
+    // instead of a blank window; the page as soon as it answers.
+    func noteDown() {
+        guard let view = webView else { return }
+        if down {
+            guard status.reachable, windowOpen else { return }
+            shown = nil
+            down = false
+            view.load(URLRequest(url: target))
+        } else if misses >= 2 && (shown == "" || (shown == nil && loadFailed)) {
+            showDown()
+        }
+    }
+
+    func showDown() {
+        let text = t("menu.not_running").replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        showInstead(downPage.replacingOccurrences(of: "{}", with: text))
+        down = true
     }
 
     func windowWillClose(_ note: Notification) {
@@ -443,6 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // below) does not offer it once more.
     @objc(webView:didCommitNavigation:)
     func webView(_ view: WKWebView, didCommit nav: WKNavigation!) {
+        if view.url?.host == base.host, view.url?.port == base.port { loadFailed = false }
         guard view.url?.host == base.host, view.url?.port == base.port, target.fragment?.hasPrefix("otpauth=") == true,
               var parts = URLComponents(url: target, resolvingAgainstBaseURL: false) else { return }
         parts.fragment = nil
@@ -452,6 +487,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // The daemon is still starting (login) or restarting (update): try again shortly.
     @objc(webView:didFailProvisionalNavigation:withError:)
     func webView(_ view: WKWebView, didFailProvisionalNavigation nav: WKNavigation!, withError error: Error) {
+        let failure = error as NSError
+        if failure.domain == NSURLErrorDomain && failure.code != NSURLErrorCancelled { loadFailed = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self = self, self.windowOpen, self.shown == nil else { return }
             view.load(URLRequest(url: self.target))  // the page asked for (Settings), not the main one
@@ -509,6 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 self.render()
                 if latest.reachable && latest.messageId == "guard_missing" { self.askGuardIfOff() }
                 self.startServiceIfDown()
+                self.noteDown()
                 self.restartIfUpdated()
             }
         }.resume()

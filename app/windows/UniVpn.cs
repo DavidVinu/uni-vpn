@@ -397,6 +397,7 @@ class TrayApp : ApplicationContext
             client.Dispose();
             Render();
             StartServiceIfDown();
+            if (window != null && !window.IsDisposed) window.NoteDown(misses, reachable, T("menu.not_running"));
             RestartIfUpdated();
         };
         string languages = CultureInfo.CurrentUICulture.Name + "," + CultureInfo.InstalledUICulture.Name;
@@ -689,6 +690,12 @@ class MainWindow : Form
     // null (that page), "" (nothing), or the page that says another account holds the port.
     bool allowed = true;
     string shown;
+    bool down;  // shown is the "Not running" note (NoteDown)
+    // What the window shows while nothing answers, instead of a blank page or WebView2's error page.
+    const string DownPage = "<!doctype html><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><style>" +
+        "body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;" +
+        "background:#f4f5f7;color:#6e6e73;font:15px \"Segoe UI\",system-ui,sans-serif}" +
+        "@media (prefers-color-scheme:dark){body{background:#141416;color:#9a9aa3}}</style><p>{}</p>";
 
     // reopen: a new window in this one's place (TrayApp.Show), when this one cannot show anything any more.
     public MainWindow(string baseUrl, string page, Action reopen)
@@ -850,8 +857,8 @@ class MainWindow : Form
         }
         // A failed page loads again as the page it was (not "?app=1" alone).
         if ((loaded && shown == null) || target == null || page != "") target = baseUrl + "?app=1" + page;
-        if (allowed) { shown = null; view.CoreWebView2.Navigate(target); }
-        else ShowInstead(shown ?? "");  // the page once this account's service answers (Guard)
+        if (allowed) { shown = null; down = false; view.CoreWebView2.Navigate(target); }
+        else if (!down) ShowInstead(shown ?? "");  // the page once this account's service answers (Guard)
     }
 
     public void Guard(bool allowed, string instead)
@@ -859,17 +866,39 @@ class MainWindow : Form
         bool was = this.allowed;
         this.allowed = allowed;
         if (!ready) { if (instead != null) shown = instead; return; }
-        if (instead != null && instead != shown) ShowInstead(instead);
+        // The note (NoteDown) stands for the blank page: replacing it every poll flickers.
+        if (instead != null && instead != shown && !(instead == "" && down)) ShowInstead(instead);
         else if (allowed && !was && shown != null && Visible)
         {
             shown = null;
+            down = false;
             view.CoreWebView2.Navigate(target ?? baseUrl + "?app=1");  // this account's again: the page asked for last
+        }
+    }
+
+    // Nothing answers for two polls and the window has nothing (or a failed load): a short note
+    // instead; the page as soon as it answers.
+    public void NoteDown(int misses, bool reachable, string text)
+    {
+        if (!ready || quitting) return;
+        if (down)
+        {
+            if (!reachable || !Visible) return;
+            shown = null;
+            down = false;
+            view.CoreWebView2.Navigate(target ?? baseUrl + "?app=1");
+        }
+        else if (misses >= 2 && (shown == "" || (shown == null && !loaded)))
+        {
+            ShowInstead(DownPage.Replace("{}", WebUtility.HtmlEncode(text)));
+            down = true;
         }
     }
 
     void ShowInstead(string instead)
     {
         shown = instead;
+        down = false;
         if (instead == "") view.CoreWebView2.Navigate("about:blank");
         else view.CoreWebView2.NavigateToString(instead);
     }

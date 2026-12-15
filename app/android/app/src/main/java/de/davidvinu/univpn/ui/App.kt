@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -61,9 +63,10 @@ fun App(model: AppModel, vpnOn: Boolean, activity: MainActivity) {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)).doubleTapGuard(model)) {
             when {
                 // Instead of a spinner that never ends. The core's texts need the core: this one
-                // comes with the app. The switch stays, so Uni VPN can still be turned off here.
+                // comes with the app. The switch stays, so Uni VPN can still be turned off here,
+                // also with large text sideways (both pages scroll).
                 model.portTaken -> Column(
-                    Modifier.fillMaxSize().padding(24.dp),
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -74,7 +77,7 @@ fun App(model: AppModel, vpnOn: Boolean, activity: MainActivity) {
                 // gives it a minute). Its texts need the core: these come with the app. A
                 // release whose core does not start here still offers the next one.
                 model.status == null && model.stuck -> Column(
-                    Modifier.fillMaxSize().padding(24.dp),
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

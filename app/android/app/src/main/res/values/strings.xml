@@ -8,4 +8,7 @@
     <string name="update">Update Uni VPN</string>
     <!-- Shown when the core has not answered for 20 s, so without its texts (App.kt). -->
     <string name="not_running">Uni VPN is not running. Close the app and open it again.</string>
+    <!-- The widget's state for TalkBack (VpnWidget), drawn without the core. -->
+    <string name="on">On</string>
+    <string name="off">Off</string>
 </resources>

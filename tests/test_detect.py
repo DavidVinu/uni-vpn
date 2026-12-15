@@ -36,6 +36,13 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(d.suggestion(), {"host": "vpn.example.edu", "usergroup": "", "authgroup": "Tunnel-All-Traffic",
                                           "mfa": "totp_field"})
 
+    def test_duo_banner_suggests_duo_push(self):
+        # vpn.ncsu.edu, recorded 2026-12-14: "in the Second Password field type push or a passcode".
+        d = self.parse("ncsu.xml", "vpn.ncsu.edu")
+        self.assertTrue(d.second_password)
+        self.assertEqual(d.suggestion()["mfa"], "duo_push")
+        self.assertNotIn("duo", d.as_dict())
+
     def test_ethz_realm_groups(self):
         d = self.parse("ethz.xml")
         self.assertEqual(d.groups, ["staff-net", "student-net"])

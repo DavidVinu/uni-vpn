@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.ProxyInfo
 import androidx.core.net.toUri
 import android.net.VpnService
@@ -278,6 +280,38 @@ class UniVpnService : VpnService() {
 
         private fun want(context: Context, on: Boolean) =
             context.getSharedPreferences("vpn", Context.MODE_PRIVATE).edit { putBoolean("on", on) }
+
+        /**
+         * Android does not restart this service after it ended the app's process (low memory,
+         * a crash): Android's own VPN code lets go of the service as the VPN's interface goes,
+         * before START_STICKY could bring it back. The VPN the user left on comes back with the
+         * app's next process (the tile, the widget, the app opened) instead of staying off.
+         */
+        fun restore(context: Context) {
+            // VpnService.prepare() takes the VPN from another app's VPN when Uni VPN was allowed
+            // once (Vpn.prepare: prepareInternal), so it is asked last, and never while another
+            // app's VPN is on: the user turned that one on since.
+            if (!shouldRestore(wanted(context), running.value, context.core.setupDone,
+                    { otherVpnOn(context) }, { VpnService.prepare(context) == null })) return
+            try {
+                start(context)
+            } catch (e: IllegalStateException) {
+                // Android lets an app the user allowed as a VPN start from the background;
+                // should a start still be refused, the app's next visit brings it back.
+                Log.w("uni-vpn", "VPN not turned back on yet", e)
+            }
+        }
+
+        internal fun shouldRestore(wanted: Boolean, running: Boolean, setupDone: Boolean,
+                                   otherVpn: () -> Boolean, prepared: () -> Boolean) =
+            wanted && !running && setupDone && !otherVpn() && prepared()
+
+        /** Another app's VPN carries this app's traffic (ours leaves this app out). */
+        private fun otherVpnOn(context: Context): Boolean {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+            val network = cm.activeNetwork ?: return false
+            return cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
 
         /** Call only after VpnService.prepare returned null. */
         fun start(context: Context) {

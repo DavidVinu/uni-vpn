@@ -204,7 +204,7 @@ or KDE settings at all, enter the address in Firefox's own proxy settings.
 | University of Mannheim | vpn.uni-mannheim.de | none | profile only |
 | University of Kassel (staff) | univpn.uni-kassel.de | sign-in on a web page (SAML) | not supported yet |
 | University of Kassel (students) | univpn.uni-kassel.de | sign-in on a web page (SAML) | not supported yet |
-| Texas A&M University | connect.tamu.edu | Duo push | profile only |
+| Texas A&M University | connect.tamu.edu | Duo push | profile only; the university switches this VPN off on 2026-12-23 |
 | University of Central Florida | secure.vpn.ucf.edu | sign-in on a web page (SAML) | not supported yet |
 | Ohio State University | vpn.service.osu.edu | Duo push | profile only |
 | University of Texas at Austin | vpn.utexas.edu | sign-in on a web page (SAML) | not supported yet |

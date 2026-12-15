@@ -70,6 +70,8 @@ type Detection struct {
 	SecondPassword bool
 	Message        string
 	Error          i18n.Text // Key "" for none
+	// duo: the form's message or banner names Duo, or "push" in the second password field.
+	duo bool
 }
 
 // Suggestion returns profile values for the setup assistant. The second factor is a guess: a
@@ -79,6 +81,8 @@ func (d Detection) Suggestion() Suggestion {
 	mfa := "none"
 	if d.SAML {
 		mfa = "saml"
+	} else if d.SecondPassword && d.duo {
+		mfa = "duo_push"
 	} else if d.SecondPassword {
 		mfa = "totp_field"
 	}
@@ -233,7 +237,16 @@ func ParseReply(data []byte, host, usergroup string) Detection {
 			result.SecondPassword = true
 		}
 	}
+	result.duo = saysDuo(result.Message + "\n" + auth.findText("banner"))
 	return result
+}
+
+// saysDuo: the form tells to answer Duo in the second password field (vpn.ncsu.edu's banner:
+// "in the Second Password field type push or a passcode").
+func saysDuo(text string) bool {
+	lowered := strings.ToLower(text)
+	return strings.Contains(lowered, "duo") ||
+		strings.Contains(lowered, "push") && strings.Contains(lowered, "second password")
 }
 
 // asciiUpper mirrors bytes.upper, which leaves non-ASCII bytes alone.

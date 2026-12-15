@@ -401,6 +401,57 @@ func TestTunnelDiesWithDemandReconnects(t *testing.T) {
 	}
 }
 
+// Failures from before the tunnel got ready (a gateway answering 503 for a while) do not carry
+// into the back-off after a tunnel that ends shortly after it came up: the retry takes the
+// first step, not the long one (80 s / 300 s in the defaults).
+func TestFailuresBeforeReadyDoNotDelayTheRetryAfterADrop(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "cstp_503")
+	t.Setenv("FAKE_EXIT_AFTER", "1")
+	h.cfg.DemandWindow, h.cfg.IdleMinutes = 60, 15
+	h.cfg.Backoff = []float64{0.2, 0.2, 0.2, 0.2, 8}
+	d := h.start(nil)
+	d.RequestConnect()
+	if !waitFor(10*time.Second, func() bool { return strings.Count(h.logs.String(), "Retrying in") >= 4 }) {
+		t.Fatal(h.logs.String())
+	}
+	os.Setenv("FAKE_MODE", "exit_after_ready") // the gateway works again (restored by t.Setenv)
+	waitState(t, d, Connected, 5*time.Second)
+	c := h.client() // a page in use
+	defer c.Close()
+	if !waitFor(5*time.Second, func() bool { return strings.Contains(h.logs.String(), "was lost") }) {
+		t.Fatal("no drop")
+	}
+	last := ""
+	for _, l := range strings.Split(h.logs.String(), "\n") {
+		if strings.Contains(l, "Retrying in") {
+			last = l
+		}
+	}
+	if !strings.Contains(last, "Retrying in 0.") {
+		t.Fatalf("after one drop the retry waits a later step: %s", last)
+	}
+}
+
+// A gateway that ends every session right after it starts (another device of the same account
+// signing in) must not get a sign-in (a Duo push) every few seconds while a browser is in use:
+// the back-off grows as it does for a sign-in that fails.
+func TestTunnelThatDropsRightAfterReadyBacksOff(t *testing.T) {
+	h := newHarness(t)
+	t.Setenv("FAKE_MODE", "exit_after_ready")
+	t.Setenv("FAKE_EXIT_AFTER", "0.3")
+	h.cfg.DemandWindow, h.cfg.IdleMinutes = 30, 15
+	h.cfg.Backoff = []float64{0.5, 3, 10}
+	h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	time.Sleep(6 * time.Second)
+	if n := len(h.pwLines()); n > 3 {
+		t.Fatalf("%d sign-ins in 6 s with back-off 0.5, 3, 10 s", n)
+	}
+}
+
 func TestTunnelDiesWithoutDemandGoesIdle(t *testing.T) {
 	h := newHarness(t)
 	t.Setenv("FAKE_MODE", "exit_after_ready")
@@ -1489,6 +1540,36 @@ func TestOfflineResumeLooksForTheNetworkAgain(t *testing.T) {
 	waitState(t, d, Connected, 3*time.Second)
 }
 
+// GW-2: a gateway its university switched off (Texas A&M from 2026-12-23) says so, not
+// "No internet" for ever.
+func TestRetiredGatewayIsNotNoInternet(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Host = "connect.tamu.edu"
+	h.probeResult.Store(false)
+	h.wallOffset.Store(int64(time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC).Unix() - time.Now().Unix()))
+	d := h.start(nil)
+	d.RequestConnect()
+	waitState(t, d, Error)
+	if _, m := d.snapshot(); m != messages.GatewayRetired {
+		t.Fatal(m)
+	}
+}
+
+// ... but not before the day in Texas: at 21:00 on the 22nd there (04:00 on the 23rd in Germany)
+// a gateway that does not answer is still "No internet".
+func TestRetiringGatewayBeforeItsDayIsNoInternet(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Host = "connect.tamu.edu"
+	h.probeResult.Store(false)
+	h.wallOffset.Store(int64(time.Date(2026, 12, 23, 3, 0, 0, 0, time.UTC).Unix() - time.Now().Unix()))
+	d := h.start(nil)
+	d.RequestConnect()
+	waitState(t, d, Offline)
+	if _, m := d.snapshot(); m != messages.Offline {
+		t.Fatal(m)
+	}
+}
+
 func TestResumeDuringABackOffTriesAgainNow(t *testing.T) {
 	// The gateway failed before the laptop slept: after the resume (another network, maybe) the
 	// next attempt is made now, not at the end of the back-off, which the sleep did not shorten.
@@ -2149,6 +2230,158 @@ func TestResumeTriggersReconnect(t *testing.T) {
 	}
 }
 
+// SW-2: a short sleep keeps the tunnel: openconnect reconnects with its session's cookie
+// (SIGUSR2), as on the phones, and the next page needs no new sign-in (a Duo push).
+func TestResumeReconnectsWithTheSessionsCookie(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.DemandWindow, h.cfg.IdleMinutes = 60, 15
+	d := h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	waitState(t, d, Connected)
+	h.wallOffset.Add(120) // two minutes with the lid closed
+	if !waitFor(3*time.Second, func() bool { return strings.Contains(h.logs.String(), "CSTP connected") }) {
+		t.Fatal("no reconnect", h.logs.String())
+	}
+	echo(t, h.client(), "y")
+	if s, _ := d.snapshot(); s != Connected || len(h.pwLines()) != 1 {
+		t.Fatal(s, h.pwLines())
+	}
+}
+
+// ... a reconnect that does not come back in time ends as the old teardown did, and the next
+// use signs in again.
+func TestResumeTearsDownATunnelThatDoesNotComeBack(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.DemandWindow, h.cfg.IdleMinutes = 60, 15
+	t.Setenv("FAKE_RECONNECT", "hang")
+	defer func(w time.Duration) { resumeWait = w }(resumeWait)
+	resumeWait = time.Second
+	d := h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	waitState(t, d, Connected)
+	h.wallOffset.Add(120)
+	if !waitFor(3*time.Second, func() bool { return strings.Contains(h.logs.String(), "SIGUSR2 received") }) {
+		t.Fatal("no reconnect", h.logs.String())
+	}
+	waitState(t, d, Idle, 4*time.Second)
+	if _, m := d.snapshot(); m != messages.NotConnected || len(h.pwLines()) != 1 {
+		t.Fatal(m, h.pwLines())
+	}
+	echo(t, h.client(), "y")
+	if len(h.pwLines()) != 2 {
+		t.Fatal(h.pwLines())
+	}
+}
+
+// ... a wake before the network is back: openconnect's first try fails and it waits 10 s, then
+// 20 s. Once the gateway answers again the core asks it to reconnect now, so the session is back
+// without a sign-in and without the teardown.
+func TestResumeAsksAgainOnceTheNetworkIsBack(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.DemandWindow, h.cfg.IdleMinutes = 60, 15
+	t.Setenv("FAKE_RECONNECT", "hang_once")
+	defer func(w time.Duration) { resumeWait = w }(resumeWait)
+	resumeWait = 8 * time.Second
+	d := h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	waitState(t, d, Connected)
+	h.probeResult.Store(false) // Wi-Fi not back yet
+	h.wallOffset.Add(120)
+	if !waitFor(3*time.Second, func() bool { return strings.Contains(h.logs.String(), "Network is unreachable") }) {
+		t.Fatal("no reconnect", h.logs.String())
+	}
+	time.Sleep(1500 * time.Millisecond)
+	h.probeResult.Store(true)
+	if !waitFor(4*time.Second, func() bool { return strings.Contains(h.logs.String(), "Tunnel back after the wake") }) {
+		t.Fatal("not back once the network was", h.logs.String())
+	}
+	if strings.Contains(h.logs.String(), "tearing it down") || len(h.pwLines()) != 1 {
+		t.Fatal(h.pwLines(), h.logs.String())
+	}
+	echo(t, h.client(), "y")
+	if s, _ := d.snapshot(); s != Connected || len(h.pwLines()) != 1 {
+		t.Fatal(s, h.pwLines())
+	}
+}
+
+// ... a second wake while the first one's reconnect is still pending gets its own resumeWait:
+// the first wake's timer does not tear down the tunnel the second wake asked back.
+func TestResumeSecondWakeGetsItsOwnWait(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.DemandWindow, h.cfg.IdleMinutes = 60, 15
+	t.Setenv("FAKE_RECONNECT", "hang")
+	defer func(w time.Duration) { resumeWait = w }(resumeWait)
+	resumeWait = 3 * time.Second
+	d := h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	waitState(t, d, Connected)
+	h.wallOffset.Add(120) // wake 1
+	if !waitFor(3*time.Second, func() bool { return strings.Count(h.logs.String(), "SIGUSR2 received") == 1 }) {
+		t.Fatal("no reconnect", h.logs.String())
+	}
+	time.Sleep(2 * time.Second)
+	h.wallOffset.Add(120) // wake 2, 2 s later
+	wake2 := time.Now()
+	if !waitFor(3*time.Second, func() bool { return strings.Count(h.logs.String(), "SIGUSR2 received") == 2 }) {
+		t.Fatal("no second reconnect", h.logs.String())
+	}
+	if !waitFor(6*time.Second, func() bool { return strings.Contains(h.logs.String(), "tearing it down") }) {
+		t.Fatal("no teardown")
+	}
+	if after := time.Since(wake2); after < 2500*time.Millisecond {
+		t.Fatalf("torn down %.1f s after the second wake (resumeWait %v)", after.Seconds(), resumeWait)
+	}
+}
+
+// ... and one whose cookie expired during the sleep goes idle without an error and without a
+// sign-in nobody asked for (RA-1).
+func TestResumeWithAnExpiredCookieGoesIdle(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.IdleMinutes = 15
+	t.Setenv("FAKE_RECONNECT", "rejected")
+	d := h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	waitState(t, d, Connected)
+	h.wallOffset.Add(120)
+	if !waitFor(3*time.Second, func() bool { return strings.Contains(h.logs.String(), "Cookie was rejected") }) {
+		t.Fatal("no reconnect", h.logs.String())
+	}
+	waitState(t, d, Idle, 3*time.Second)
+	time.Sleep(500 * time.Millisecond)
+	if _, m := d.snapshot(); m != messages.NotConnected || len(h.pwLines()) != 1 {
+		t.Fatal(m, h.pwLines())
+	}
+}
+
+// SW-5: the teardown after a long sleep is not the user's Disconnect click.
+func TestResumeTeardownIsNotADisconnectClick(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.IdleMinutes = 15
+	d := h.start(nil)
+	c := h.client()
+	echo(t, c, "x")
+	c.Close()
+	waitState(t, d, Connected)
+	h.wallOffset.Add(3600) // longer asleep than the idle limit
+	if !waitFor(3*time.Second, func() bool { return strings.Contains(h.logs.String(), "Resume detected (") }) {
+		t.Fatal("resume not seen")
+	}
+	waitState(t, d, Idle, 3*time.Second)
+	if _, m := d.snapshot(); m != messages.NotConnected {
+		t.Fatal(m)
+	}
+}
+
 // RA-1: the demand window left over from before a sleep signs in again on each wake (a Mac's
 // dark wakes every hour), and each sign-in renewed it for the next wake.
 func TestResumeWithoutUseDoesNotSignInAgain(t *testing.T) {
@@ -2176,7 +2409,7 @@ func TestResumeWithoutUseDoesNotSignInAgain(t *testing.T) {
 }
 
 // A browser that asks right after the wake, before the core notices the sleep, keeps its
-// demand: the tunnel comes back without another request.
+// demand: the tunnel stays, reconnected with its session, without another sign-in (SW-2).
 func TestResumeKeepsUseAfterTheWake(t *testing.T) {
 	h := newHarness(t)
 	h.cfg.DemandWindow, h.cfg.IdleMinutes, h.cfg.Tick = 60, 15, 1
@@ -2193,10 +2426,13 @@ func TestResumeKeepsUseAfterTheWake(t *testing.T) {
 	if !waitFor(3*time.Second, func() bool { return strings.Count(h.logs.String(), "Resume detected (") == 1 }) {
 		t.Fatal("resume not seen")
 	}
-	if !waitFor(5*time.Second, func() bool { return len(h.pwLines()) == 2 }) {
-		t.Fatal(h.pwLines())
+	if !waitFor(3*time.Second, func() bool { return strings.Contains(h.logs.String(), "CSTP connected") }) {
+		t.Fatal("no reconnect", h.logs.String())
 	}
-	waitState(t, d, Connected)
+	echo(t, h.client(), "z")
+	if s, _ := d.snapshot(); s != Connected || len(h.pwLines()) != 1 {
+		t.Fatal(s, h.pwLines())
+	}
 }
 
 // TD-1: a Connect from before the sleep that never reached a verdict (a Duo push not approved

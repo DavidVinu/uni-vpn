@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/DavidVinu/uni-vpn/internal/i18n"
@@ -450,6 +451,43 @@ var retired = map[string]Profile{
 	"tu-dresden": retiredProfile("TU Dresden", "vpn2.zih.tu-dresden.de", "A-Tunnel-TU-Networks", "@tu-dresden.de"),
 }
 
+// retiring are listed universities whose gateway is switched off from a day on (the gateway's
+// own announcement), counted in the gateway's time zone. From that day the setup no longer offers
+// them and a gateway that does not answer says so instead of "No internet". A config.toml that
+// names one still loads with all its settings: the gateway may stay up a while, and nothing
+// there is rewritten. uni_vpn/universities.py keeps the same table.
+var retiring = map[string]retirement{
+	// Cloudflare One instead of Cisco Secure Client. Central time; the 23rd is in standard
+	// time (UTC-6). A fixed zone: time.LoadLocation needs tzdata, which Windows may not have.
+	"tamu": {"2026-12-23", time.FixedZone("CST", -6*3600)},
+}
+
+type retirement struct {
+	day  string // YYYY-MM-DD
+	zone *time.Location
+}
+
+// clock is time.Now; tests move it.
+var clock = time.Now
+
+// gone reports whether uid is retiring and its day has come where its gateway is.
+func gone(uid string, now time.Time) bool {
+	r, ok := retiring[uid]
+	return ok && now.In(r.zone).Format(time.DateOnly) >= r.day
+}
+
+// GatewayRetired reports whether host is the gateway of a university that switched its VPN off
+// by now: a failure to reach it is no "No internet".
+func GatewayRetired(host string, now time.Time) bool {
+	Registry()
+	for uid := range retiring {
+		if i, ok := byID[uid]; ok && gone(uid, now) && strings.EqualFold(registry[i].Host, host) {
+			return true
+		}
+	}
+	return false
+}
+
 func retiredProfile(name, host, authgroup, suffix string) Profile {
 	p := newProfile(OtherID, name)
 	p.Host, p.Authgroup, p.UsernameSuffix = host, authgroup, suffix
@@ -462,7 +500,8 @@ func Retired(uid string) (Profile, bool) {
 	return p, ok
 }
 
-// Get returns the profile for an id from config.toml; Other for "other", false if unknown.
+// Get returns the profile for an id from config.toml; Other for "other", false if unknown. A
+// retiring university is still found after its day (see retiring).
 func Get(uid string) (Profile, bool) {
 	if uid == OtherID {
 		return Other, true
@@ -476,7 +515,8 @@ func Get(uid string) (Profile, bool) {
 }
 
 func sortedByName() []Profile {
-	out := slices.Clone(Registry())
+	now := clock()
+	out := slices.DeleteFunc(slices.Clone(Registry()), func(p Profile) bool { return gone(p.ID, now) })
 	sort.SliceStable(out, func(i, j int) bool { return lower(out[i].Name) < lower(out[j].Name) })
 	return out
 }
@@ -497,7 +537,7 @@ func Search(text string) []Profile {
 		return nil
 	}
 	Registry()
-	if i, ok := byID[query]; ok {
+	if i, ok := byID[query]; ok && !gone(query, clock()) {
 		return []Profile{registry[i]}
 	}
 	var out []Profile
